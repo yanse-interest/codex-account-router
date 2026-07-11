@@ -1,10 +1,88 @@
 #import <Cocoa/Cocoa.h>
 #import <fcntl.h>
+#import <float.h>
+#import <math.h>
 #import <sys/file.h>
 #import <sys/stat.h>
 #import <unistd.h>
 
 static int CARMenuLockFD = -1;
+
+static NSDictionary *CARQuotaWindow(NSDictionary *account, BOOL weekly) {
+  NSArray *windows = [account[@"windows"] isKindOfClass:NSArray.class] ? account[@"windows"] : @[];
+  NSDictionary *best = nil;
+  double bestDistance = DBL_MAX;
+  double targetMinutes = weekly ? 10080.0 : 300.0;
+  for (id value in windows) {
+    if (![value isKindOfClass:NSDictionary.class]) continue;
+    NSDictionary *window = value;
+    id durationValue = window[@"windowDurationMins"];
+    if (![durationValue isKindOfClass:NSNumber.class]) continue;
+    double duration = [durationValue doubleValue];
+    BOOL matches = weekly ? (duration >= 6.0 * 24.0 * 60.0 && duration <= 8.0 * 24.0 * 60.0)
+                          : (duration >= 4.0 * 60.0 && duration <= 6.0 * 60.0);
+    double distance = fabs(duration - targetMinutes);
+    if (matches && distance < bestDistance) {
+      best = window;
+      bestDistance = distance;
+    }
+  }
+  return best;
+}
+
+static NSDate *CARResetDate(id resetsAt) {
+  if (![resetsAt isKindOfClass:NSNumber.class]) return nil;
+  double timestamp = [resetsAt doubleValue];
+  if (!isfinite(timestamp) || timestamp <= 0.0) return nil;
+  if (timestamp >= 100000000000.0) timestamp /= 1000.0;
+  return [NSDate dateWithTimeIntervalSince1970:timestamp];
+}
+
+static NSString *CARResetText(id resetsAt, BOOL compact, NSDate *now) {
+  NSDate *date = CARResetDate(resetsAt);
+  if (!date) return @"未知";
+  NSCalendar *calendar = NSCalendar.currentCalendar;
+  NSDateFormatter *formatter = [[NSDateFormatter alloc] init];
+  formatter.locale = [NSLocale localeWithLocaleIdentifier:@"zh_CN"];
+  if ([calendar isDate:date inSameDayAsDate:now]) {
+    formatter.dateFormat = compact ? @"HH:mm" : @"今天 HH:mm";
+  } else if ([calendar isDate:date
+                 inSameDayAsDate:[calendar dateByAddingUnit:NSCalendarUnitDay
+                                                      value:1
+                                                     toDate:now
+                                                    options:0]]) {
+    formatter.dateFormat = compact ? @"明天HH:mm" : @"明天 HH:mm";
+  } else {
+    formatter.dateFormat = compact ? @"M/d HH:mm" : @"M月d日 HH:mm";
+  }
+  return [formatter stringFromDate:date];
+}
+
+static NSString *CARRemainingText(NSDictionary *window) {
+  id remaining = window[@"remainingPercent"];
+  return [remaining isKindOfClass:NSNumber.class]
+      ? [NSString stringWithFormat:@"%@%%", remaining]
+      : @"未知";
+}
+
+static NSString *CARStatusTitle(NSDictionary *account, NSDate *now) {
+  if (!account) return @"⇄ --";
+  NSDictionary *shortWindow = CARQuotaWindow(account, NO);
+  NSDictionary *weeklyWindow = CARQuotaWindow(account, YES);
+  NSString *shortRemaining = shortWindow ? CARRemainingText(shortWindow) : @"--";
+  NSString *reset = CARResetText(shortWindow[@"resetsAt"], YES, now);
+  NSString *weeklyRemaining = weeklyWindow ? CARRemainingText(weeklyWindow) : @"未知";
+  return [NSString stringWithFormat:@"⇄ 5h%@ ↻%@ · 周%@",
+                                    shortRemaining, reset, weeklyRemaining];
+}
+
+static NSString *CARQuotaDetailTitle(NSString *label, NSDictionary *window, NSDate *now) {
+  if (!window) return [NSString stringWithFormat:@"    %@：未知", label];
+  return [NSString stringWithFormat:@"    %@：%@ · 重置 %@",
+                                    label,
+                                    CARRemainingText(window),
+                                    CARResetText(window[@"resetsAt"], NO, now)];
+}
 
 static BOOL CARAcquireSingleInstanceLock(void) {
   NSString *directory = [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Application Support/CodexAccountRouter"];
@@ -96,10 +174,12 @@ static BOOL CARAcquireSingleInstanceLock(void) {
     for (NSDictionary *account in accounts) {
       if ([account[@"id"] isEqual:currentId]) current = account;
     }
-    id currentRemaining = current[@"effectiveRemainingPercent"];
-    self.statusItem.button.title = [currentRemaining isKindOfClass:NSNumber.class]
-        ? [NSString stringWithFormat:@"⇄ %@%%", currentRemaining]
-        : @"⇄ --";
+    self.statusItem.button.title = CARStatusTitle(current, NSDate.date);
+    NSDictionary *currentShortWindow = CARQuotaWindow(current, NO);
+    NSDictionary *currentWeeklyWindow = CARQuotaWindow(current, YES);
+    self.statusItem.button.toolTip = [NSString stringWithFormat:@"Codex 账号路由器\n%@\n%@",
+        CARQuotaDetailTitle(@"5 小时额度", currentShortWindow, NSDate.date),
+        CARQuotaDetailTitle(@"周额度", currentWeeklyWindow, NSDate.date)];
 
     for (NSDictionary *account in accounts) {
       NSString *accountId = account[@"id"] ?: @"";
@@ -121,6 +201,21 @@ static BOOL CARAcquireSingleInstanceLock(void) {
       item.representedObject = accountId;
       item.enabled = !self.taskRunning && (!loggedIn || ![accountId isEqual:currentId]);
       [menu addItem:item];
+      if (loggedIn) {
+        NSDate *now = NSDate.date;
+        NSMenuItem *shortQuota = [[NSMenuItem alloc]
+            initWithTitle:CARQuotaDetailTitle(@"5 小时额度", CARQuotaWindow(account, NO), now)
+                   action:nil
+            keyEquivalent:@""];
+        shortQuota.enabled = NO;
+        [menu addItem:shortQuota];
+        NSMenuItem *weeklyQuota = [[NSMenuItem alloc]
+            initWithTitle:CARQuotaDetailTitle(@"周额度", CARQuotaWindow(account, YES), now)
+                   action:nil
+            keyEquivalent:@""];
+        weeklyQuota.enabled = NO;
+        [menu addItem:weeklyQuota];
+      }
     }
 
     if (![currentId isKindOfClass:NSString.class] || currentId.length == 0) {
@@ -210,7 +305,7 @@ static BOOL CARAcquireSingleInstanceLock(void) {
   }
 
   [menu addItem:NSMenuItem.separatorItem];
-  NSMenuItem *refresh = [[NSMenuItem alloc] initWithTitle:@"刷新额度" action:@selector(refreshNow) keyEquivalent:@"r"];
+  NSMenuItem *refresh = [[NSMenuItem alloc] initWithTitle:@"读取最新额度" action:@selector(refreshNow) keyEquivalent:@"r"];
   refresh.target = self;
   refresh.enabled = !self.taskRunning;
   [menu addItem:refresh];
@@ -357,6 +452,7 @@ static BOOL CARAcquireSingleInstanceLock(void) {
 
 @end
 
+#ifndef CAR_MENU_TESTING
 int main(int argc, const char *argv[]) {
   @autoreleasepool {
     if (!CARAcquireSingleInstanceLock()) return 0;
@@ -368,3 +464,4 @@ int main(int argc, const char *argv[]) {
   }
   return 0;
 }
+#endif

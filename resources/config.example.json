@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "routerBuild": "0.3.0+20260711.public.1",
+  "routerBuild": "0.3.1+20260711.quota-display.1",
   "warningThresholdPercent": 2,
   "pollIntervalSeconds": 60,
   "staleAfterSeconds": 300,
