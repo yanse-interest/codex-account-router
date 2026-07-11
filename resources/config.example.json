@@ -1,0 +1,64 @@
+{
+  "version": 2,
+  "routerBuild": "0.3.0+20260711.public.1",
+  "warningThresholdPercent": 2,
+  "pollIntervalSeconds": 60,
+  "staleAfterSeconds": 300,
+  "paused": false,
+  "codexBinary": "/Applications/ChatGPT.app/Contents/Resources/codex",
+  "ambientCodexHome": "~/.codex",
+  "desktop": {
+    "appPath": "/Applications/ChatGPT.app",
+    "bundleIdentifier": "com.openai.codex",
+    "autoSwitchWhenSafe": false,
+    "approvedAppVersion": null,
+    "approvedCodexVersion": null,
+    "approvedRouterBuild": null
+  },
+  "accounts": [
+    {
+      "id": "account-1",
+      "label": "账号 1",
+      "home": "~/.codex-accounts/account-1",
+      "reportAccount": true
+    },
+    {
+      "id": "account-2",
+      "label": "账号 2",
+      "home": "~/.codex-accounts/account-2",
+      "reportAccount": false
+    }
+  ],
+  "automation": {
+    "mode": "existing_codex_automations_only",
+    "auditScope": "configured_codex_automations_directory_only",
+    "reportSourceLabel": "固定 ChatGPT 日报账号（账号 1）",
+    "sourceDirectory": "~/.codex/automations",
+    "jobs": {
+      "archive-chatgpt-daily-report": {
+        "model": "gpt-5.5",
+        "reasoningEffort": "medium",
+        "status": "ACTIVE",
+        "rrule": "FREQ=DAILY;BYHOUR=7;BYMINUTE=5",
+        "executionEnvironment": "local",
+        "cwds": ["~/Documents/Codex Memory"]
+      },
+      "cognitive-observatory": {
+        "model": "gpt-5.5",
+        "reasoningEffort": "medium",
+        "status": "ACTIVE",
+        "rrule": "FREQ=WEEKLY;BYDAY=FR;BYHOUR=22;BYMINUTE=0",
+        "executionEnvironment": "local",
+        "cwds": ["~/Documents/Codex Memory"]
+      },
+      "chatgpt": {
+        "model": "gpt-5.5",
+        "reasoningEffort": "high",
+        "status": "ACTIVE",
+        "rrule": "FREQ=MONTHLY;BYMONTHDAY=1;BYHOUR=9;BYMINUTE=0",
+        "executionEnvironment": "local",
+        "cwds": ["~/Documents/Codex Memory"]
+      }
+    }
+  }
+}

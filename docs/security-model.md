@@ -1,0 +1,53 @@
+# Security model
+
+## Trust boundaries
+
+- Codex App Server is the only component used for OAuth, public account identity checks and rate-limit reads.
+- Account auth files are opaque local files. The router never parses token fields or persists account email addresses.
+- The desktop auth adapter exists because the desktop application does not expose a supported multi-account switching API. Treat it as a version-locked compatibility layer.
+- Existing Codex automations remain an external scheduling surface. The router only audits configured files and does not create or execute those jobs.
+
+## Fail-closed invariants
+
+- The desktop application must be closed before auth replacement or transaction recovery.
+- Ambient auth must match exactly one configured slot and agree with the persisted desktop mapping.
+- Auth files must be owner-only regular files with no extra hard links; parent directories must be owner-only real directories.
+- Rate limits must be fresh and internally consistent. Conflicting compatibility and detailed snapshots produce unknown quota.
+- Automatic switching requires an approved router build, approved App/Codex versions and matching bidirectional smoke evidence.
+- A build migration disables automatic switching and invalidates prior approvals and smoke evidence.
+
+## Transaction phases
+
+Desktop switching uses a durable journal:
+
+```text
+prepared
+  -> target_staged
+  -> current_slot_synced
+  -> ambient_backed_up
+  -> target_installed
+  -> mapping_updated
+  -> committed
+```
+
+Sensitive stage and rollback files live beside their destination auth files. File data and containing directories are synced. Recovery rolls back pre-commit phases, finalizes committed transactions and preserves ambiguous residue for manual inspection.
+
+## Concurrency and process lifecycle
+
+- A helper process holds `flock` on an open file descriptor for operation, daemon and per-`CODEX_HOME` App Server locks.
+- Configuration mutations reload under the operation lock before writing.
+- App Server children run in independent process groups. Graceful close escalates to `SIGTERM` and `SIGKILL`; residual groups are treated as errors.
+- The menu serializes commands and coalesces timer/manual refresh requests.
+
+## Data excluded from the repository
+
+- auth, tokens, cookies, email addresses and real account identifiers
+- runtime config/state, logs, compatibility approvals, smoke evidence and transaction journals
+- personal absolute paths and browser profiles
+- live quota values, production timelines and private operational handoffs
+
+## Known limitations
+
+- Desktop auth switching is not an official OpenAI multi-account API.
+- The router cannot prove that an active desktop task is idle, so it never automatically quits a running app.
+- The automation audit is limited to the configured directory and is not a system-global scheduler guarantee.
