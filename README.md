@@ -96,7 +96,7 @@ npm run check
 
 ## License
 
-许可证尚未选择。在添加明确的 `LICENSE` 前，不应将本仓库改为 public。
+本项目采用 [MIT License](LICENSE)。
 
 ## 官方参考
 
