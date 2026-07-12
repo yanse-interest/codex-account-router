@@ -346,13 +346,13 @@ static BOOL CARAcquireSingleInstanceLock(void) {
     NSDictionary *notification = [state[@"notification"] isKindOfClass:NSDictionary.class]
         ? state[@"notification"] : @{};
     NSString *notificationStatus = notification[@"status"];
+    // Keep this status row compact: long dynamic titles can prevent the
+    // NSStatusItem menu from opening on macOS 26.
     NSString *notificationText = [notificationStatus isEqual:@"pending"]
         ? @"主动提醒：待发送"
         : [notificationStatus isEqual:@"delivered"]
-            ? (prepared.length > 0
-                ? @"主动提醒：已发送，可从上方安全切换"
-                : @"主动提醒：已发送，等待新鲜额度复核")
-            : @"主动提醒：阈值监控中";
+            ? @"主动提醒：已发送"
+            : @"主动提醒：监控中";
     NSMenuItem *notificationItem = [[NSMenuItem alloc] initWithTitle:notificationText
                                                              action:nil
                                                       keyEquivalent:@""];
