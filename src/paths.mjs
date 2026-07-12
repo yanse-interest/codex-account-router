@@ -22,10 +22,13 @@ export function runtimePaths(env = process.env) {
     root,
     config: path.join(root, "config.json"),
     state: path.join(root, "state.json"),
+    routingControl: path.join(root, "routing-control.json"),
+    routingEvents: path.join(root, "routing-events.json"),
     desktopCurrent: path.join(root, "desktop-current.json"),
     desktopTransaction: path.join(root, "desktop-auth-transaction.json"),
     compatibilitySmoke: path.join(root, "compatibility-smoke.json"),
     operationLock: path.join(root, "operation.lock"),
+    stateLock: path.join(root, "state.lock"),
     configLock: path.join(root, "config.lock"),
     daemonLock: path.join(root, "routerd.lock"),
   };

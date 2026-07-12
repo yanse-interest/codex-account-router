@@ -1,4 +1,5 @@
 #import <Cocoa/Cocoa.h>
+#import <UserNotifications/UserNotifications.h>
 #import <fcntl.h>
 #import <float.h>
 #import <math.h>
@@ -7,6 +8,25 @@
 #import <unistd.h>
 
 static int CARMenuLockFD = -1;
+static NSString *const CARLowQuotaCategory = @"CAR_LOW_QUOTA";
+static NSString *const CARSafeSwitchAction = @"CAR_SAFE_SWITCH";
+
+static double CARComparableRemaining(NSDictionary *window) {
+  id value = window[@"remainingPercent"];
+  if (![value isKindOfClass:NSNumber.class]) return DBL_MAX;
+  double remaining = [value doubleValue];
+  return isfinite(remaining) && remaining >= 0.0 && remaining <= 100.0
+      ? remaining
+      : DBL_MAX;
+}
+
+static double CARComparableReset(NSDictionary *window) {
+  id value = window[@"resetsAt"];
+  if (![value isKindOfClass:NSNumber.class]) return DBL_MAX;
+  double reset = [value doubleValue];
+  if (!isfinite(reset) || reset <= 0.0) return DBL_MAX;
+  return reset >= 100000000000.0 ? reset / 1000.0 : reset;
+}
 
 static NSDictionary *CARQuotaWindow(NSDictionary *account, BOOL weekly) {
   NSArray *windows = [account[@"windows"] isKindOfClass:NSArray.class] ? account[@"windows"] : @[];
@@ -22,7 +42,16 @@ static NSDictionary *CARQuotaWindow(NSDictionary *account, BOOL weekly) {
     BOOL matches = weekly ? (duration >= 6.0 * 24.0 * 60.0 && duration <= 8.0 * 24.0 * 60.0)
                           : (duration >= 4.0 * 60.0 && duration <= 6.0 * 60.0);
     double distance = fabs(duration - targetMinutes);
-    if (matches && distance < bestDistance) {
+    if (!matches) continue;
+    BOOL closer = distance < bestDistance;
+    BOOL sameDuration = fabs(distance - bestDistance) < 0.000001;
+    BOOL moreBlocking = sameDuration &&
+        CARComparableRemaining(window) < CARComparableRemaining(best);
+    BOOL sameRemaining = sameDuration &&
+        CARComparableRemaining(window) == CARComparableRemaining(best);
+    BOOL resetsEarlier = sameRemaining &&
+        CARComparableReset(window) < CARComparableReset(best);
+    if (!best || closer || moreBlocking || resetsEarlier) {
       best = window;
       bestDistance = distance;
     }
@@ -65,6 +94,13 @@ static NSString *CARRemainingText(NSDictionary *window) {
       : @"未知";
 }
 
+static NSString *CARAccountSummaryText(NSDictionary *account) {
+  NSDictionary *shortWindow = CARQuotaWindow(account, NO);
+  return shortWindow
+      ? [NSString stringWithFormat:@"5h %@", CARRemainingText(shortWindow)]
+      : @"5h 额度未知";
+}
+
 static NSString *CARStatusTitle(NSDictionary *account, NSDate *now) {
   if (!account) return @"⇄ --";
   NSDictionary *shortWindow = CARQuotaWindow(account, NO);
@@ -82,6 +118,35 @@ static NSString *CARQuotaDetailTitle(NSString *label, NSDictionary *window, NSDa
                                     label,
                                     CARRemainingText(window),
                                     CARResetText(window[@"resetsAt"], NO, now)];
+}
+
+static NSDictionary *CARAccountById(NSArray *accounts, NSString *accountId) {
+  for (id value in accounts) {
+    if ([value isKindOfClass:NSDictionary.class] && [value[@"id"] isEqual:accountId]) return value;
+  }
+  return nil;
+}
+
+static NSDictionary *CARLowQuotaNotificationContent(NSDictionary *state) {
+  NSDictionary *notification = [state[@"notification"] isKindOfClass:NSDictionary.class]
+      ? state[@"notification"] : nil;
+  if (![notification[@"status"] isEqual:@"pending"]) return nil;
+  NSArray *accounts = [state[@"accounts"] isKindOfClass:NSArray.class] ? state[@"accounts"] : @[];
+  NSDictionary *low = CARAccountById(accounts, notification[@"lowAccountId"]);
+  NSDictionary *target = CARAccountById(accounts, notification[@"targetAccountId"]);
+  if (!low || !target) return nil;
+  NSString *lowLabel = low[@"label"] ?: @"当前账号";
+  NSString *targetLabel = target[@"label"] ?: @"另一个账号";
+  id lowRemaining = notification[@"lowRemainingPercent"];
+  id targetRemaining = notification[@"targetRemainingPercent"];
+  if (![lowRemaining isKindOfClass:NSNumber.class] || ![targetRemaining isKindOfClass:NSNumber.class]) return nil;
+  return @{
+    @"id": notification[@"id"] ?: @"",
+    @"targetAccountId": notification[@"targetAccountId"] ?: @"",
+    @"title": [NSString stringWithFormat:@"Codex 额度提醒：%@ 仅剩 %@%%", lowLabel, lowRemaining],
+    @"body": [NSString stringWithFormat:@"%@ 可接力（%@%%）。点“安全切换”进入确认流程。",
+                                               targetLabel, targetRemaining],
+  };
 }
 
 static BOOL CARAcquireSingleInstanceLock(void) {
@@ -102,17 +167,20 @@ static BOOL CARAcquireSingleInstanceLock(void) {
   return YES;
 }
 
-@interface CARAppDelegate : NSObject <NSApplicationDelegate>
+@interface CARAppDelegate : NSObject <NSApplicationDelegate, UNUserNotificationCenterDelegate>
 @property(nonatomic, strong) NSStatusItem *statusItem;
 @property(nonatomic, strong) NSTimer *timer;
 @property(nonatomic, assign) BOOL taskRunning;
 @property(nonatomic, assign) BOOL refreshPending;
+@property(nonatomic, strong) NSMutableSet<NSString *> *submittedNotificationIDs;
 @end
 
 @implementation CARAppDelegate
 
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {
   self.statusItem = [[NSStatusBar systemStatusBar] statusItemWithLength:NSVariableStatusItemLength];
+  self.submittedNotificationIDs = [NSMutableSet set];
+  [self configureNotifications];
   self.statusItem.button.title = @"⇄ --";
   [self rebuildMenu];
   self.timer = [NSTimer scheduledTimerWithTimeInterval:15.0
@@ -121,6 +189,19 @@ static BOOL CARAcquireSingleInstanceLock(void) {
                                               userInfo:nil
                                                repeats:YES];
   [self refreshInBackground];
+}
+
+- (void)configureNotifications {
+  UNUserNotificationCenter *center = UNUserNotificationCenter.currentNotificationCenter;
+  center.delegate = self;
+  UNNotificationAction *safeSwitch = [UNNotificationAction actionWithIdentifier:CARSafeSwitchAction
+                                                                           title:@"安全切换"
+                                                                         options:UNNotificationActionOptionForeground];
+  UNNotificationCategory *category = [UNNotificationCategory categoryWithIdentifier:CARLowQuotaCategory
+                                                                              actions:@[safeSwitch]
+                                                                    intentIdentifiers:@[]
+                                                                              options:UNNotificationCategoryOptionNone];
+  [center setNotificationCategories:[NSSet setWithObject:category]];
 }
 
 - (NSString *)runtimeRoot {
@@ -160,6 +241,7 @@ static BOOL CARAcquireSingleInstanceLock(void) {
   __weak typeof(self) weakSelf = self;
   [self runRouter:@[@"refresh", @"--json"] showFailure:NO completion:^(BOOL success) {
     [weakSelf rebuildMenu];
+    [weakSelf processPendingNotification];
   }];
 }
 
@@ -170,10 +252,7 @@ static BOOL CARAcquireSingleInstanceLock(void) {
     NSArray *accounts = state[@"accounts"] ?: @[];
     NSDictionary *desktop = state[@"desktop"] ?: @{};
     NSString *currentId = desktop[@"currentAccountId"];
-    NSDictionary *current = nil;
-    for (NSDictionary *account in accounts) {
-      if ([account[@"id"] isEqual:currentId]) current = account;
-    }
+    NSDictionary *current = CARAccountById(accounts, currentId);
     self.statusItem.button.title = CARStatusTitle(current, NSDate.date);
     NSDictionary *currentShortWindow = CARQuotaWindow(current, NO);
     NSDictionary *currentWeeklyWindow = CARQuotaWindow(current, YES);
@@ -184,14 +263,11 @@ static BOOL CARAcquireSingleInstanceLock(void) {
     for (NSDictionary *account in accounts) {
       NSString *accountId = account[@"id"] ?: @"";
       NSString *label = account[@"label"] ?: accountId;
-      id remaining = account[@"effectiveRemainingPercent"];
       BOOL loggedIn = [account[@"loggedIn"] boolValue];
       NSMutableArray<NSString *> *badges = [NSMutableArray array];
       if ([accountId isEqual:currentId]) [badges addObject:@"当前"];
       if ([account[@"reportAccount"] boolValue]) [badges addObject:@"日报"];
-      NSString *remainingText = loggedIn
-          ? ([remaining isKindOfClass:NSNumber.class] ? [NSString stringWithFormat:@"%@%%", remaining] : @"额度未知")
-          : @"未登录";
+      NSString *remainingText = loggedIn ? CARAccountSummaryText(account) : @"未登录";
       NSString *badgeText = badges.count ? [NSString stringWithFormat:@" · %@", [badges componentsJoinedByString:@" · "]] : @"";
       NSString *title = [NSString stringWithFormat:@"%@  %@%@", label, remainingText, badgeText];
       NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:title
@@ -239,8 +315,11 @@ static BOOL CARAcquireSingleInstanceLock(void) {
 
     NSString *prepared = desktop[@"preparedSwitchTarget"];
     if ([prepared isKindOfClass:NSString.class] && prepared.length > 0) {
+      NSDictionary *preparedAccount = CARAccountById(accounts, prepared);
+      NSString *preparedLabel = preparedAccount[@"label"] ?: prepared;
       [menu addItem:NSMenuItem.separatorItem];
-      NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:@"执行已准备的安全切换…"
+      NSMenuItem *item = [[NSMenuItem alloc]
+          initWithTitle:[NSString stringWithFormat:@"安全切换到 %@…", preparedLabel]
                                                    action:@selector(switchPrepared)
                                             keyEquivalent:@""];
       item.target = self;
@@ -263,6 +342,22 @@ static BOOL CARAcquireSingleInstanceLock(void) {
                                                   keyEquivalent:@""];
     routeStatus.enabled = NO;
     [menu addItem:routeStatus];
+
+    NSDictionary *notification = [state[@"notification"] isKindOfClass:NSDictionary.class]
+        ? state[@"notification"] : @{};
+    NSString *notificationStatus = notification[@"status"];
+    NSString *notificationText = [notificationStatus isEqual:@"pending"]
+        ? @"主动提醒：待发送"
+        : [notificationStatus isEqual:@"delivered"]
+            ? (prepared.length > 0
+                ? @"主动提醒：已发送，可从上方安全切换"
+                : @"主动提醒：已发送，等待新鲜额度复核")
+            : @"主动提醒：阈值监控中";
+    NSMenuItem *notificationItem = [[NSMenuItem alloc] initWithTitle:notificationText
+                                                             action:nil
+                                                      keyEquivalent:@""];
+    notificationItem.enabled = NO;
+    [menu addItem:notificationItem];
     NSMenuItem *pause = [[NSMenuItem alloc] initWithTitle:(paused ? @"恢复自动路由" : @"暂停自动路由")
                                                    action:@selector(togglePause:)
                                             keyEquivalent:@""];
@@ -316,6 +411,133 @@ static BOOL CARAcquireSingleInstanceLock(void) {
   quit.target = self;
   [menu addItem:quit];
   self.statusItem.menu = menu;
+}
+
+- (void)processPendingNotification {
+  NSDictionary *payload = CARLowQuotaNotificationContent([self readState]);
+  NSString *notificationId = payload[@"id"];
+  if (notificationId.length == 0 || [self.submittedNotificationIDs containsObject:notificationId]) return;
+  [self.submittedNotificationIDs addObject:notificationId];
+  __weak typeof(self) weakSelf = self;
+  [UNUserNotificationCenter.currentNotificationCenter getNotificationSettingsWithCompletionHandler:
+      ^(UNNotificationSettings *settings) {
+    if (settings.authorizationStatus == UNAuthorizationStatusNotDetermined) {
+      [UNUserNotificationCenter.currentNotificationCenter
+          requestAuthorizationWithOptions:(UNAuthorizationOptionAlert | UNAuthorizationOptionSound)
+          completionHandler:^(BOOL granted, NSError *error) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+          if (granted && !error) [weakSelf deliverNotificationPayload:payload];
+          else [weakSelf showNotificationFallback:payload];
+        });
+      }];
+    } else if (settings.authorizationStatus == UNAuthorizationStatusAuthorized ||
+               settings.authorizationStatus == UNAuthorizationStatusProvisional) {
+      [weakSelf deliverNotificationPayload:payload];
+    } else {
+      dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf showNotificationFallback:payload]; });
+    }
+  }];
+}
+
+- (void)deliverNotificationPayload:(NSDictionary *)payload {
+  NSString *notificationId = payload[@"id"];
+  UNMutableNotificationContent *content = [[UNMutableNotificationContent alloc] init];
+  content.title = payload[@"title"];
+  content.body = payload[@"body"];
+  content.sound = UNNotificationSound.defaultSound;
+  content.categoryIdentifier = CARLowQuotaCategory;
+  content.userInfo = @{
+    @"notificationId": notificationId,
+    @"targetAccountId": payload[@"targetAccountId"],
+  };
+  UNNotificationRequest *request = [UNNotificationRequest requestWithIdentifier:notificationId
+                                                                         content:content
+                                                                         trigger:nil];
+  __weak typeof(self) weakSelf = self;
+  [UNUserNotificationCenter.currentNotificationCenter addNotificationRequest:request
+                                                         withCompletionHandler:^(NSError *error) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+      if (error) [weakSelf showNotificationFallback:payload];
+      else [weakSelf acknowledgeNotification:@"delivered" notificationId:notificationId completion:nil];
+    });
+  }];
+}
+
+- (void)showNotificationFallback:(NSDictionary *)payload {
+  NSAlert *alert = [[NSAlert alloc] init];
+  alert.messageText = payload[@"title"];
+  alert.informativeText = payload[@"body"];
+  [alert addButtonWithTitle:@"安全切换"];
+  [alert addButtonWithTitle:@"稍后"];
+  [NSApp activateIgnoringOtherApps:YES];
+  NSModalResponse response = [alert runModal];
+  NSString *notificationId = payload[@"id"];
+  NSString *target = payload[@"targetAccountId"];
+  __weak typeof(self) weakSelf = self;
+  [self acknowledgeNotification:(response == NSAlertFirstButtonReturn ? @"action" : @"delivered")
+                 notificationId:notificationId
+                      completion:^{
+    if (response == NSAlertFirstButtonReturn) [weakSelf confirmCurrentNotification:notificationId target:target];
+  }];
+}
+
+- (void)acknowledgeNotification:(NSString *)kind
+                 notificationId:(NSString *)notificationId
+                      completion:(void (^)(void))completion {
+  NSString *node = [self nodePath];
+  NSString *routerctl = [self routerctlPath];
+  if (!node || !routerctl) {
+    if (completion) completion();
+    return;
+  }
+  __weak typeof(self) weakSelf = self;
+  dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+    NSTask *task = [[NSTask alloc] init];
+    task.executableURL = [NSURL fileURLWithPath:node];
+    task.arguments = @[routerctl, @"notification", kind, notificationId];
+    task.environment = NSProcessInfo.processInfo.environment;
+    task.standardOutput = [NSPipe pipe];
+    task.standardError = [NSPipe pipe];
+    NSError *error = nil;
+    if ([task launchAndReturnError:&error]) [task waitUntilExit];
+    dispatch_async(dispatch_get_main_queue(), ^{
+      [weakSelf rebuildMenu];
+      if (completion) completion();
+    });
+  });
+}
+
+- (void)confirmCurrentNotification:(NSString *)notificationId target:(NSString *)target {
+  NSDictionary *state = [self readState];
+  NSDictionary *notification = state[@"notification"];
+  if (![notification[@"id"] isEqual:notificationId] ||
+      ![notification[@"targetAccountId"] isEqual:target] ||
+      ![state[@"desktop"][@"preparedSwitchTarget"] isEqual:target]) {
+    [self showAlert:@"这条额度提醒已失效，请读取最新额度后再决定是否切换。"];
+    return;
+  }
+  [self confirmAndSwitch:target];
+}
+
+- (void)userNotificationCenter:(UNUserNotificationCenter *)center
+       willPresentNotification:(UNNotification *)notification
+         withCompletionHandler:(void (^)(UNNotificationPresentationOptions options))completionHandler {
+  completionHandler(UNNotificationPresentationOptionBanner | UNNotificationPresentationOptionSound);
+}
+
+- (void)userNotificationCenter:(UNUserNotificationCenter *)center
+didReceiveNotificationResponse:(UNNotificationResponse *)response
+         withCompletionHandler:(void (^)(void))completionHandler {
+  NSDictionary *info = response.notification.request.content.userInfo;
+  NSString *notificationId = info[@"notificationId"];
+  NSString *target = info[@"targetAccountId"];
+  if ([response.actionIdentifier isEqual:CARSafeSwitchAction] && notificationId.length && target.length) {
+    __weak typeof(self) weakSelf = self;
+    [self acknowledgeNotification:@"action" notificationId:notificationId completion:^{
+      [weakSelf confirmCurrentNotification:notificationId target:target];
+    }];
+  }
+  completionHandler();
 }
 
 - (void)initializeRouter {

@@ -2,15 +2,19 @@
 
 一个面向 macOS Codex 桌面端的本机双账号容量路由器。两个账号在容量路由中对等；可选的 `reportAccount` 仅表示固定 ChatGPT 报告来源，不代表主账号。
 
-当前源码版本：`0.3.1`。这是公开准备版本，不包含任何真实账号、认证内容、额度记录或个人运行日志。
+当前源码版本：`0.5.0`。这是公开准备版本，不包含任何真实账号、认证内容、额度记录或个人运行日志。
 
 ## 功能
 
 - 为两个账号使用独立 `CODEX_HOME`，通过官方 Codex App Server 完成 OAuth 与额度读取。
 - 将 `usedPercent` 转换为剩余比例，并以所有阻断窗口的最小剩余值作为有效额度。
 - 当前账号到达阈值时准备接力；桌面应用关闭后才允许自动切换。
+- 当前桌面账号首次从阈值上方降到 `<=2%`、且另一个账号额度新鲜并高于阈值时，发送原生 macOS 主动提醒；通知明确显示两个账号及其剩余额度，并提供安全切换入口。通知权限不可用时回退到应用内提醒。
+- 主动提醒按账号、阻断额度窗口和阈值穿越持久去重；额度恢复或进入新窗口后重新布防。
 - 双账号均不高于阈值时停止；额度冲突、陈旧或不可用时 fail closed。
 - 提供原生 macOS 菜单栏；显示当前 5 小时额度、下次重置时间与周额度，展开后显示两个账号各自窗口详情。
+- 同一周期存在多个官方额度桶时，菜单先选择最接近 5 小时/周周期的窗口，再显示其中最低的阻断性剩余额度及其对应重置时间，避免取数组首项造成虚高显示。
+- 展开菜单的账号主行明确显示 `5h` 额度；用于路由和警戒判断的 `effectiveRemainingPercent` 仍取所有阻断窗口最小值，不再把较低周额度误当成账号主行的 5h 展示值。
 - 菜单支持只读“读取最新额度”、手动安全切换、暂停/恢复、兼容性批准与 build-scoped 双向 smoke。
 - 可选地只读审计已有 Codex automations；本项目不创建第二套 scheduler。
 
@@ -20,11 +24,16 @@
 - auth IO 使用 FD-based `O_NOFOLLOW`，验证 owner、mode、普通文件、硬链接和父目录。
 - 切换使用持久 journal、同目录 stage/rollback、文件及目录 `fsync`，启动时恢复未完成事务。
 - switch、adopt、bind、login 和配置 mutation 使用跨进程持 FD 排他锁。
+- 用户发起的切换、接管、绑定与登录会有界等待短暂 operation lock；不会删除或绕过互斥锁。
+- 安全切换在重开前等待 ChatGPT 稳定退出，并确认新进程已启动；若 LaunchServices 吞掉首次请求，会有界重试后明确失败。
 - 同一 `CODEX_HOME` 的 App Server 会话串行，子进程使用独立进程组并进行有界清理。
 - compatibility 同时锁定 router build、ChatGPT App 版本和 Codex CLI 版本；批准前要求当前 build 的双向 smoke。
 - 新 build 迁移会清除旧批准、旧 smoke，并强制 `autoSwitchWhenSafe=false`。
+- 安装器会先卸载旧的 `com.shiba.codex-account-router` LaunchAgent；新 daemon 成功加载后将旧 plist 移入 runtime 回滚目录，避免旧、新标签在登录后同时启动。新 daemon 加载失败时会恢复旧 LaunchAgent。
+- 路由状态转换与通知排队、送达、操作事件以槽位编号写入最多 200 条的本机脱敏账本；不写邮箱、token、auth、cookie 或配置标签。
+- 可用 `routerctl events --json` 只读查看该账本，事后确认阈值提醒是否排队、送达或进入安全切换入口。
 
-详细边界见 [docs/security-model.md](docs/security-model.md)。安全问题请按 [SECURITY.md](SECURITY.md) 私下报告。
+详细边界见 [docs/security-model.md](docs/security-model.md)，菜单/通知验收步骤见 [docs/macos-validation.md](docs/macos-validation.md)。安全问题请按 [SECURITY.md](SECURITY.md) 私下报告。
 
 ## 运行时目录
 
@@ -48,6 +57,8 @@ npm run check
 ```
 
 菜单栏使用 Objective-C/AppKit，不依赖第三方 UI 框架。构建脚本会创建干净 app bundle，并执行 ad-hoc `codesign --verify --deep --strict`。
+
+源码验收或测试版菜单验证前，必须先正常退出已安装的旧版菜单 App，并确认旧进程及 `menu.lock` 已释放；不得让两个版本同时争用菜单栏或运行时状态。普通源码测试与构建不会启动菜单 App。
 
 ## 配置
 

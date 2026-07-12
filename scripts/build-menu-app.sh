@@ -14,7 +14,7 @@ mkdir -p \
   "$CONTENTS/Resources/router/libexec" \
   "$CONTENTS/Resources/router/node_modules"
 
-clang -fobjc-arc -O2 -framework Cocoa \
+clang -fobjc-arc -O2 -framework Cocoa -framework UserNotifications \
   -fmodules-cache-path="$ROOT/build/module-cache" \
   "$ROOT/menu/CodexAccountRouterMenu.m" \
   -o "$CONTENTS/MacOS/CodexAccountRouterMenu"

@@ -28,6 +28,7 @@ export async function refreshRouterState(config, paths, { allowSwitch = false, e
     staleAfterSeconds: config.staleAfterSeconds,
     appRunning,
   });
+  const observedRoute = { ...route };
   let currentAccountId = desktopCurrent.accountId;
   let preparedSwitchTarget = route.action === "prepare_switch" || route.action === "switch"
     ? route.targetAccountId
@@ -89,13 +90,18 @@ export async function refreshRouterState(config, paths, { allowSwitch = false, e
     };
   }
 
+  const { config: latestConfig } = await loadRuntime(env);
   return writeState(paths, {
     accounts,
     route,
     desktop: { currentAccountId, appRunning, preparedSwitchTarget },
     compatibility,
-    paused: config.paused,
-    autoSwitchWhenSafe: config.desktop.autoSwitchWhenSafe,
+    paused: latestConfig.paused,
+    autoSwitchWhenSafe: latestConfig.desktop.autoSwitchWhenSafe,
+  }, {
+    observedRoute,
+    observedCurrentAccountId: desktopCurrent.accountId,
+    thresholdPercent: latestConfig.warningThresholdPercent,
   });
 }
 
@@ -123,13 +129,14 @@ export async function runDaemon(config, paths, { env = process.env } = {}) {
       try {
         await refreshRouterState(currentConfig, paths, { allowSwitch: true, env });
       } catch (error) {
+        const { config: latestConfig } = await loadRuntime(env);
         await writeState(paths, {
           accounts: [],
           route: { action: "hold", reasonCode: safeErrorCode(error), targetAccountId: null },
           desktop: { currentAccountId: null, appRunning: null, preparedSwitchTarget: null },
           compatibility: await checkCompatibility(currentConfig),
-          paused: currentConfig.paused,
-          autoSwitchWhenSafe: currentConfig.desktop.autoSwitchWhenSafe,
+          paused: latestConfig.paused,
+          autoSwitchWhenSafe: latestConfig.desktop.autoSwitchWhenSafe,
         });
       }
       const waitUntil = Date.now() + currentConfig.pollIntervalSeconds * 1000;

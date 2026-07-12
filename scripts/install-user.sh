@@ -11,13 +11,17 @@ APP_DEST="$INSTALL_HOME/Applications/Codex Account Router.app"
 APP_STAGE="$INSTALL_HOME/Applications/.Codex Account Router.app.stage.$$"
 APP_BACKUP="$INSTALL_HOME/Applications/.Codex Account Router.app.rollback.$$"
 LAUNCH_LABEL="io.github.yanse-interest.codex-account-router"
+LEGACY_LAUNCH_LABEL="com.shiba.codex-account-router"
 PLIST_SOURCE="$ROOT/launchd/$LAUNCH_LABEL.plist.template"
 PLIST_DEST="$INSTALL_HOME/Library/LaunchAgents/$LAUNCH_LABEL.plist"
+LEGACY_PLIST="$INSTALL_HOME/Library/LaunchAgents/$LEGACY_LAUNCH_LABEL.plist"
 CLI_LINK="$INSTALL_HOME/bin/routerctl"
 ACTIVATE=${CAR_INSTALL_SKIP_ACTIVATE:-0}
 BACKUP_EXISTS=0
 DEST_INSTALLED=0
 INSTALL_COMMITTED=0
+LEGACY_BOOTED_OUT=0
+NEW_AGENT_LOADED=0
 
 cleanup() {
   rm -rf "$APP_STAGE"
@@ -28,6 +32,9 @@ cleanup() {
   if [ "$INSTALL_COMMITTED" -ne 1 ] && [ "$BACKUP_EXISTS" -eq 1 ]; then
     mv "$APP_BACKUP" "$APP_DEST"
     BACKUP_EXISTS=0
+  fi
+  if [ "$LEGACY_BOOTED_OUT" -eq 1 ] && [ "$NEW_AGENT_LOADED" -ne 1 ] && [ -e "$LEGACY_PLIST" ]; then
+    launchctl bootstrap "gui/$(id -u)" "$LEGACY_PLIST" 2>/dev/null || true
   fi
 }
 trap cleanup EXIT HUP INT TERM
@@ -44,6 +51,9 @@ chmod 600 "$RUNTIME/routerd.stdout.log" "$RUNTIME/routerd.stderr.log"
 
 if [ "$ACTIVATE" != "1" ]; then
   launchctl bootout "gui/$(id -u)/$LAUNCH_LABEL" 2>/dev/null || true
+  if [ -e "$LEGACY_PLIST" ] && launchctl bootout "gui/$(id -u)/$LEGACY_LAUNCH_LABEL" 2>/dev/null; then
+    LEGACY_BOOTED_OUT=1
+  fi
   /usr/bin/pkill -x CodexAccountRouterMenu 2>/dev/null || true
 fi
 
@@ -98,6 +108,13 @@ if [ "$ACTIVATE" != "1" ]; then
   if [ "$LOADED" -ne 1 ]; then
     printf '%s\n' "LaunchAgent 加载失败；新 build 已安装，但自动切换已强制关闭。" >&2
     exit 1
+  fi
+  NEW_AGENT_LOADED=1
+  if [ -e "$LEGACY_PLIST" ]; then
+    LEGACY_ARCHIVE_DIR="$RUNTIME/rollback-packages/legacy-launchagents"
+    mkdir -p "$LEGACY_ARCHIVE_DIR"
+    LEGACY_ARCHIVE="$LEGACY_ARCHIVE_DIR/$LEGACY_LAUNCH_LABEL.$(date +%Y%m%d-%H%M%S).plist"
+    mv "$LEGACY_PLIST" "$LEGACY_ARCHIVE"
   fi
   open "$APP_DEST"
 fi

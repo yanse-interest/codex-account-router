@@ -12,7 +12,6 @@ import {
   loadRuntime,
   mutateConfig,
   validateConfig,
-  withOperationLock,
 } from "../src/config.mjs";
 import { refreshRouterState, runDaemon } from "../src/daemon.mjs";
 import {
@@ -30,7 +29,13 @@ import {
 } from "../src/desktop.mjs";
 import { assertSecureRegularFile, readJson } from "../src/io.mjs";
 import { runtimePaths } from "../src/paths.mjs";
-import { readState } from "../src/state.mjs";
+import {
+  markNotificationAction,
+  markNotificationDelivered,
+  readState,
+  syncOperationalState,
+} from "../src/state.mjs";
+import { withUserOperationLock } from "../src/user-operation.mjs";
 
 const projectRoot = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 
@@ -110,6 +115,12 @@ function formatState(state) {
     enabled_ready: "已启用并就绪",
   }[state.automationStatus] ?? "状态未知";
   lines.push(`自动路由: ${autoStatus}`);
+  const notificationStatus = {
+    monitoring: "监控中",
+    pending: "待发送",
+    delivered: "已提醒",
+  }[state.notification?.status] ?? "状态未知";
+  lines.push(`主动提醒: ${notificationStatus}`);
   lines.push(`兼容性: ${state.compatibility?.approved ? "已批准" : "未批准"} / ${state.compatibility?.reasonCode ?? "unknown"}`);
   lines.push(`Router build: ${state.compatibility?.installed?.routerBuild ?? ROUTER_BUILD}`);
   return lines.join("\n");
@@ -149,6 +160,7 @@ function usage() {
 routerctl init [--project-config FILE]
 routerctl doctor [--json]
 routerctl status [--json]
+routerctl events [--json]
 routerctl refresh [--json]
 routerctl daemon
 routerctl login ACCOUNT
@@ -159,6 +171,7 @@ routerctl switch ACCOUNT [--quit-app] [--reopen] [--smoke-test]
 routerctl compatibility approve
 routerctl pause | resume
 routerctl auto on | off
+routerctl notification delivered|action NOTIFICATION_ID
 routerctl automation audit [--json]
 `;
 }
@@ -188,8 +201,8 @@ async function main() {
   }
 
   const { config, paths } = await loadRuntime();
-  if (command !== "daemon") {
-    await withOperationLock(async () => {
+  if (!["daemon", "events", "notification", "status"].includes(command)) {
+    await withUserOperationLock(async () => {
       const { config: currentConfig } = await loadRuntime();
       await recoverDesktopTransaction(currentConfig);
     });
@@ -203,6 +216,10 @@ async function main() {
     print(json ? state : formatState(state), json);
     return;
   }
+  if (command === "events") {
+    print(await readJson(paths.routingEvents, { version: 1, events: [] }), json);
+    return;
+  }
   if (command === "refresh") {
     const state = await refreshRouterState(config, paths, { allowSwitch: false });
     print(json ? state : formatState(state), json);
@@ -213,7 +230,7 @@ async function main() {
     return;
   }
   if (command === "login") {
-    const result = await withOperationLock(async () => {
+    const result = await withUserOperationLock(async () => {
       const { config: currentConfig } = await loadRuntime();
       const account = accountById(currentConfig, args[1]);
       const login = await beginChatGPTLogin(currentConfig, account, { openBrowser });
@@ -223,7 +240,7 @@ async function main() {
     return;
   }
   if (command === "adopt") {
-    const result = await withOperationLock(async () => {
+    const result = await withUserOperationLock(async () => {
       const { config: currentConfig } = await loadRuntime();
       const quit = hasFlag(args, "--quit-app");
       const reopen = hasFlag(args, "--reopen");
@@ -241,7 +258,7 @@ async function main() {
     return;
   }
   if (command === "bind-current") {
-    const result = await withOperationLock(async () => {
+    const result = await withUserOperationLock(async () => {
       const { config: currentConfig } = await loadRuntime();
       return bindDesktopCurrentByIdentity(currentConfig, args[1]);
     });
@@ -255,7 +272,7 @@ async function main() {
   }
   if (command === "switch") {
     const target = args[1];
-    const result = await withOperationLock(async () => {
+    const result = await withUserOperationLock(async () => {
       const { config: currentConfig } = await loadRuntime();
       accountById(currentConfig, target);
       const quit = hasFlag(args, "--quit-app");
@@ -292,6 +309,11 @@ async function main() {
         autoSwitchWhenSafe: false,
       };
     });
+    const latestConfig = (await loadRuntime()).config;
+    await syncOperationalState(paths, {
+      paused: latestConfig.paused,
+      autoSwitchWhenSafe: latestConfig.desktop.autoSwitchWhenSafe,
+    });
     print(result, json);
     return;
   }
@@ -299,6 +321,10 @@ async function main() {
     const result = await mutateConfig((currentConfig) => {
       currentConfig.paused = command === "pause";
       return { paused: currentConfig.paused };
+    });
+    await syncOperationalState(paths, {
+      paused: result.paused,
+      autoSwitchWhenSafe: (await loadRuntime()).config.desktop.autoSwitchWhenSafe,
     });
     print(result, json);
     return;
@@ -313,6 +339,22 @@ async function main() {
       currentConfig.desktop.autoSwitchWhenSafe = args[1] === "on";
       return { autoSwitchWhenSafe: currentConfig.desktop.autoSwitchWhenSafe };
     });
+    const latestConfig = (await loadRuntime()).config;
+    await syncOperationalState(paths, {
+      paused: latestConfig.paused,
+      autoSwitchWhenSafe: result.autoSwitchWhenSafe,
+    });
+    print(result, json);
+    return;
+  }
+  if (command === "notification" && ["delivered", "action"].includes(args[1])) {
+    const id = args[2];
+    if (typeof id !== "string" || id.length < 8 || id.length > 100) {
+      throw new Error("notification_id_invalid");
+    }
+    const result = args[1] === "delivered"
+      ? await markNotificationDelivered(paths, id)
+      : await markNotificationAction(paths, id);
     print(result, json);
     return;
   }

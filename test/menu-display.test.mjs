@@ -41,6 +41,42 @@ int main(void) {
         [NSDate dateWithTimeIntervalSince1970:1893450000]);
     NSCAssert([detail containsString:@"周额度：42% · 重置"], @"missing weekly detail");
     NSCAssert([CARStatusTitle(nil, NSDate.date) isEqual:@"⇄ --"], @"wrong empty status");
+    NSDictionary *multipleBuckets = @{
+      @"windows": @[
+        @{@"remainingPercent": @91, @"windowDurationMins": @300, @"resetsAt": @1893459000},
+        @{@"remainingPercent": @1, @"windowDurationMins": @240, @"resetsAt": @1893453000},
+        @{@"remainingPercent": @7, @"windowDurationMins": @300, @"resetsAt": @1893456000},
+        @{@"remainingPercent": @88, @"windowDurationMins": @10080, @"resetsAt": @1893988000},
+        @{@"remainingPercent": @5, @"windowDurationMins": @10080, @"resetsAt": @1893888000}
+      ]
+    };
+    NSDictionary *blockingShort = CARQuotaWindow(multipleBuckets, NO);
+    NSDictionary *blockingWeekly = CARQuotaWindow(multipleBuckets, YES);
+    NSCAssert([blockingShort[@"remainingPercent"] isEqual:@7], @"did not choose blocking five-hour bucket");
+    NSCAssert([blockingWeekly[@"remainingPercent"] isEqual:@5], @"did not choose blocking weekly bucket");
+    NSCAssert([blockingShort[@"resetsAt"] isEqual:@1893456000], @"five-hour reset did not follow blocking bucket");
+    NSCAssert([blockingWeekly[@"resetsAt"] isEqual:@1893888000], @"weekly reset did not follow blocking bucket");
+    NSCAssert([CARAccountSummaryText(multipleBuckets) isEqual:@"5h 7%"],
+        @"account summary did not use five-hour quota");
+    NSString *blockingStatus = CARStatusTitle(multipleBuckets,
+        [NSDate dateWithTimeIntervalSince1970:1893450000]);
+    NSCAssert([blockingStatus containsString:@"5h7%"], @"wrong multi-bucket five-hour title");
+    NSCAssert([blockingStatus containsString:@"周5%"], @"wrong multi-bucket weekly title");
+    NSDictionary *state = @{
+      @"accounts": @[
+        @{@"id": @"account-1", @"label": @"账号 1"},
+        @{@"id": @"account-2", @"label": @"账号 2"}
+      ],
+      @"notification": @{
+        @"status": @"pending", @"id": @"notification-1",
+        @"lowAccountId": @"account-1", @"targetAccountId": @"account-2",
+        @"lowRemainingPercent": @2, @"targetRemainingPercent": @68
+      }
+    };
+    NSDictionary *content = CARLowQuotaNotificationContent(state);
+    NSCAssert([content[@"title"] containsString:@"账号 1 仅剩 2%"], @"missing low account");
+    NSCAssert([content[@"body"] containsString:@"账号 2 可接力（68%）"], @"missing target account");
+    NSCAssert([content[@"body"] containsString:@"安全切换"], @"missing safe-switch entry");
   }
   return 0;
 }
@@ -48,6 +84,7 @@ int main(void) {
   await execFile("/usr/bin/clang", [
     "-fobjc-arc",
     "-framework", "Cocoa",
+    "-framework", "UserNotifications",
     harness,
     "-o", executable,
   ], { cwd: root, timeout: 60_000 });

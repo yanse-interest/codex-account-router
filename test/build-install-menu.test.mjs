@@ -25,6 +25,11 @@ test("menu build is clean and passes strict deep signature verification", async 
   assert.match(menuSource, /isKindOfClass:NSNumber\.class/);
   assert.doesNotMatch(menuSource, /\/Users\//);
   assert.match(menuSource, /CAR_ROUTERCTL_PATH/);
+  const installSource = await fs.readFile(path.join(root, "scripts", "install-user.sh"), "utf8");
+  assert.match(installSource, /com\.shiba\.codex-account-router/);
+  assert.match(installSource, /rollback-packages\/legacy-launchagents/);
+  assert.match(installSource, /LEGACY_BOOTED_OUT/);
+  assert.match(installSource, /NEW_AGENT_LOADED/);
 });
 
 test("isolated install replaces the whole app and removes legacy scheduler files", async (t) => {

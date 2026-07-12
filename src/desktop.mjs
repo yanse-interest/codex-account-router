@@ -1,4 +1,4 @@
-import { execFile as execFileCallback, spawn } from "node:child_process";
+import { execFile as execFileCallback } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -137,12 +137,38 @@ export async function quitChatGPTGracefully(timeoutMs = 30_000) {
   throw new Error("app_did_not_quit");
 }
 
-export async function openChatGPT(config) {
-  const child = spawn("/usr/bin/open", [config.desktop.appPath], {
-    detached: true,
-    stdio: "ignore",
-  });
-  child.unref();
+export async function openChatGPT(
+  config,
+  {
+    env = process.env,
+    appRunning = isChatGPTAppRunning,
+    opener = () => execFile("/usr/bin/open", [config.desktop.appPath]),
+    sleep = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds)),
+    stableClosedMs = 1_000,
+    startupTimeoutMs = 10_000,
+    pollIntervalMs = 250,
+    maxAttempts = 3,
+  } = {},
+) {
+  const stableChecks = Math.max(1, Math.ceil(stableClosedMs / pollIntervalMs));
+  let consecutiveClosedChecks = 0;
+  const closedDeadline = Date.now() + startupTimeoutMs;
+  while (Date.now() < closedDeadline && consecutiveClosedChecks < stableChecks) {
+    if (await appRunning(env)) consecutiveClosedChecks = 0;
+    else consecutiveClosedChecks += 1;
+    if (consecutiveClosedChecks < stableChecks) await sleep(pollIntervalMs);
+  }
+  if (consecutiveClosedChecks < stableChecks) throw new Error("app_exit_not_stable");
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    await opener();
+    const deadline = Date.now() + startupTimeoutMs;
+    while (Date.now() < deadline) {
+      if (await appRunning(env)) return { opened: true, attempts: attempt };
+      await sleep(pollIntervalMs);
+    }
+  }
+  throw new Error("app_did_not_reopen");
 }
 
 export async function openBrowser(url) {

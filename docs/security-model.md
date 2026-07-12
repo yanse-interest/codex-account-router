@@ -14,6 +14,7 @@
 - Auth files must be owner-only regular files with no extra hard links; parent directories must be owner-only real directories.
 - Rate limits must be fresh and internally consistent. Conflicting compatibility and detailed snapshots produce unknown quota.
 - Automatic switching requires an approved router build, approved App/Codex versions and matching bidirectional smoke evidence.
+- Low-quota notification delivery never bypasses the existing manual-switch confirmation, graceful-quit requirement, auth transaction, or compatibility gate.
 - A build migration disables automatic switching and invalidates prior approvals and smoke evidence.
 
 ## Transaction phases
@@ -36,6 +37,8 @@ Sensitive stage and rollback files live beside their destination auth files. Fil
 
 - A helper process holds `flock` on an open file descriptor for operation, daemon and per-`CODEX_HOME` App Server locks.
 - Configuration mutations reload under the operation lock before writing.
+- Menu-visible operational state is committed under a separate held-FD state lock. Pause/resume and auto on/off project their result immediately, while refresh writers reload current config before commit so an older poll cannot restore stale UI flags.
+- Notification crossing memory is stored separately from public menu state. The bounded routing event ledger uses only slot numbers, percentages, reason codes, timestamps and hashed quota-window identifiers; account labels, email, auth and token material are excluded.
 - App Server children run in independent process groups. Graceful close escalates to `SIGTERM` and `SIGKILL`; residual groups are treated as errors.
 - The menu serializes commands and coalesces timer/manual refresh requests.
 
@@ -50,4 +53,5 @@ Sensitive stage and rollback files live beside their destination auth files. Fil
 
 - Desktop auth switching is not an official OpenAI multi-account API.
 - The router cannot prove that an active desktop task is idle, so it never automatically quits a running app.
+- A notification action only opens the existing confirmed safe-switch path. If ChatGPT cannot exit normally, the switch fails closed and no process is force-killed.
 - The automation audit is limited to the configured directory and is not a system-global scheduler guarantee.
