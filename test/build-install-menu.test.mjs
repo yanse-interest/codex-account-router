@@ -19,12 +19,27 @@ test("menu build is clean and passes strict deep signature verification", async 
   });
   await execFile("/usr/bin/codesign", ["--verify", "--deep", "--strict", app]);
   await fs.access(path.join(app, "Contents", "MacOS", "CodexAccountRouterMenu"), fs.constants.X_OK);
+  const icon = path.join(app, "Contents", "Resources", "AppIcon.icns");
+  await fs.access(icon);
+  const { stdout: iconName } = await execFile("/usr/bin/plutil", [
+    "-extract", "CFBundleIconFile", "raw", "-o", "-", path.join(app, "Contents", "Info.plist"),
+  ]);
+  assert.equal(iconName.trim(), "AppIcon");
+  const { stdout: iconInfo } = await execFile("/usr/bin/sips", ["-g", "pixelWidth", "-g", "pixelHeight", icon]);
+  assert.match(iconInfo, /pixelWidth: 1024/);
+  assert.match(iconInfo, /pixelHeight: 1024/);
   const menuSource = await fs.readFile(path.join(root, "menu", "CodexAccountRouterMenu.m"), "utf8");
   assert.match(menuSource, /taskRunning/);
   assert.match(menuSource, /refreshPending/);
   assert.match(menuSource, /isKindOfClass:NSNumber\.class/);
   assert.doesNotMatch(menuSource, /\/Users\//);
   assert.match(menuSource, /CAR_ROUTERCTL_PATH/);
+  const { stdout: masterInfo } = await execFile("/usr/bin/sips", [
+    "-g", "pixelWidth", "-g", "pixelHeight", "-g", "hasAlpha", path.join(root, "resources", "AppIcon.png"),
+  ]);
+  assert.match(masterInfo, /pixelWidth: 1024/);
+  assert.match(masterInfo, /pixelHeight: 1024/);
+  assert.match(masterInfo, /hasAlpha: yes/);
   const installSource = await fs.readFile(path.join(root, "scripts", "install-user.sh"), "utf8");
   assert.match(installSource, /com\.shiba\.codex-account-router/);
   assert.match(installSource, /rollback-packages\/legacy-launchagents/);

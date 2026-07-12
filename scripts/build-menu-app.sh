@@ -20,6 +20,7 @@ clang -fobjc-arc -O2 -framework Cocoa -framework UserNotifications \
   -o "$CONTENTS/MacOS/CodexAccountRouterMenu"
 
 /bin/cp "$ROOT/resources/Info.plist" "$CONTENTS/Info.plist"
+/bin/cp "$ROOT/resources/AppIcon.icns" "$CONTENTS/Resources/AppIcon.icns"
 /bin/cp "$ROOT/package.json" "$ROOT/package-lock.json" "$CONTENTS/Resources/router/"
 /bin/cp -R "$ROOT/bin/." "$CONTENTS/Resources/router/bin/"
 /bin/cp -R "$ROOT/src/." "$CONTENTS/Resources/router/src/"

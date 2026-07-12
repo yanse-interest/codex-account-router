@@ -58,6 +58,8 @@ npm run check
 
 菜单栏使用 Objective-C/AppKit，不依赖第三方 UI 框架。构建脚本会创建干净 app bundle，并执行 ad-hoc `codesign --verify --deep --strict`。
 
+应用图标母图和经过验证的 macOS 图标分别保存在 `resources/AppIcon.png` 与 `resources/AppIcon.icns`；构建时将 `.icns` 写入 bundle，后续版本默认沿用该图标。
+
 源码验收或测试版菜单验证前，必须先正常退出已安装的旧版菜单 App，并确认旧进程及 `menu.lock` 已释放；不得让两个版本同时争用菜单栏或运行时状态。普通源码测试与构建不会启动菜单 App。
 
 ## 配置
