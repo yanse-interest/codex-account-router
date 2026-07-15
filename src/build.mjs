@@ -1,3 +1,3 @@
-export const ROUTER_VERSION = "0.5.0";
-export const ROUTER_BUILD = "0.5.0+20260712.low-quota-alert.6";
-export const CONFIG_VERSION = 2;
+export const ROUTER_VERSION = "0.6.0";
+export const ROUTER_BUILD = "0.6.0+20260714.compatibility-renewal.1";
+export const CONFIG_VERSION = 3;

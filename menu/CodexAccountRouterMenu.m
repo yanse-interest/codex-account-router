@@ -380,6 +380,15 @@ static BOOL CARAcquireSingleInstanceLock(void) {
                                                        keyEquivalent:@""];
     compatibilityItem.enabled = NO;
     [menu addItem:compatibilityItem];
+    if ([compatibility[@"renewalEligible"] boolValue]) {
+      NSMenuItem *renewCompatibility = [[NSMenuItem alloc]
+          initWithTitle:@"重新验证兼容性…"
+                 action:@selector(renewCompatibility)
+          keyEquivalent:@""];
+      renewCompatibility.target = self;
+      renewCompatibility.enabled = !self.taskRunning;
+      [menu addItem:renewCompatibility];
+    }
 
     if (self.taskRunning) {
       NSMenuItem *busy = [[NSMenuItem alloc] initWithTitle:@"操作执行中…" action:nil keyEquivalent:@""];
@@ -601,6 +610,20 @@ didReceiveNotificationResponse:(UNNotificationResponse *)response
   if ([alert runModal] != NSAlertFirstButtonReturn) return;
   __weak typeof(self) weakSelf = self;
   [self runRouter:@[@"switch", accountId, @"--quit-app", @"--reopen"]
+        showFailure:YES
+         completion:^(BOOL success) { [weakSelf refreshInBackground]; }];
+}
+
+- (void)renewCompatibility {
+  NSAlert *alert = [[NSAlert alloc] init];
+  alert.messageText = @"重新验证这个 ChatGPT 版本？";
+  alert.informativeText = @"请先正常退出 ChatGPT。路由器将验证官方签名，自动切到另一账号再切回当前账号；全部通过后续签批准并重新打开 ChatGPT。自动路由仍保持关闭。";
+  [alert addButtonWithTitle:@"开始验证"];
+  [alert addButtonWithTitle:@"取消"];
+  [NSApp activateIgnoringOtherApps:YES];
+  if ([alert runModal] != NSAlertFirstButtonReturn) return;
+  __weak typeof(self) weakSelf = self;
+  [self runRouter:@[@"compatibility", @"renew", @"--reopen"]
         showFailure:YES
          completion:^(BOOL success) { [weakSelf refreshInBackground]; }];
 }

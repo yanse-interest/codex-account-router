@@ -1,6 +1,6 @@
 {
-  "version": 2,
-  "routerBuild": "0.5.0+20260712.low-quota-alert.6",
+  "version": 3,
+  "routerBuild": "0.6.0+20260714.compatibility-renewal.1",
   "warningThresholdPercent": 2,
   "pollIntervalSeconds": 60,
   "staleAfterSeconds": 300,
@@ -10,6 +10,7 @@
   "desktop": {
     "appPath": "/Applications/ChatGPT.app",
     "bundleIdentifier": "com.openai.codex",
+    "expectedTeamIdentifier": "2DC432GLL2",
     "autoSwitchWhenSafe": false,
     "approvedAppVersion": null,
     "approvedCodexVersion": null,

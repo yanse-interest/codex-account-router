@@ -35,6 +35,8 @@ test("menu build is clean and passes strict deep signature verification", async 
   assert.doesNotMatch(menuSource, /\/Users\//);
   assert.match(menuSource, /CAR_ROUTERCTL_PATH/);
   assert.match(menuSource, /主动提醒：已发送/);
+  assert.match(menuSource, /重新验证兼容性/);
+  assert.match(menuSource, /@"compatibility", @"renew", @"--reopen"/);
   assert.doesNotMatch(menuSource, /主动提醒：已发送，可从上方安全切换/);
   assert.doesNotMatch(menuSource, /主动提醒：已发送，等待新鲜额度复核/);
   const { stdout: masterInfo } = await execFile("/usr/bin/sips", [

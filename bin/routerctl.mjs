@@ -24,6 +24,7 @@ import {
   openChatGPT,
   quitChatGPTGracefully,
   recoverDesktopTransaction,
+  renewCompatibilityForAppUpdate,
   switchDesktopAccount,
   verifyCompatibilitySmokeEvidence,
 } from "../src/desktop.mjs";
@@ -67,6 +68,12 @@ function friendlyError(error) {
     account_auth_already_differs: "该账号目录已有不同认证；如确认替换，请显式使用 --replace。",
     desktop_account_unknown: "尚未确认桌面当前账号，请先执行 adopt。",
     version_not_approved: "当前 ChatGPT/Codex 版本尚未通过兼容性批准。",
+    compatibility_renewal_not_eligible: "这次变化不符合 App 单版本续批条件，需要完整兼容性验收。",
+    app_must_be_closed_for_compatibility_renewal: "请先正常退出 ChatGPT，再重新验证兼容性。",
+    app_signature_invalid: "ChatGPT 应用签名验证失败，未续签兼容性批准。",
+    app_signature_identifier_mismatch: "ChatGPT 签名中的应用标识不匹配，未续签兼容性批准。",
+    app_signature_team_mismatch: "ChatGPT 签名团队不匹配，未续签兼容性批准。",
+    compatibility_renewal_return_failed: "兼容性往返测试未能确认回到原账号；请保持 ChatGPT 关闭并人工检查。",
     incompatible_app_bundle: "ChatGPT 应用标识已变化，自动切换已关闭。",
     app_did_not_quit: "ChatGPT 未在安全等待时间内退出，未切换账号。",
     no_account_above_threshold: "没有额度新鲜且高于 2% 的账号。",
@@ -169,6 +176,7 @@ routerctl bind-current ACCOUNT
 routerctl accounts verify
 routerctl switch ACCOUNT [--quit-app] [--reopen] [--smoke-test]
 routerctl compatibility approve
+routerctl compatibility renew [--reopen]
 routerctl pause | resume
 routerctl auto on | off
 routerctl notification delivered|action NOTIFICATION_ID
@@ -314,6 +322,19 @@ async function main() {
       paused: latestConfig.paused,
       autoSwitchWhenSafe: latestConfig.desktop.autoSwitchWhenSafe,
     });
+    print(result, json);
+    return;
+  }
+  if (command === "compatibility" && args[1] === "renew") {
+    const result = await mutateConfig((currentConfig) =>
+      renewCompatibilityForAppUpdate(currentConfig),
+    );
+    const latestConfig = (await loadRuntime()).config;
+    await syncOperationalState(paths, {
+      paused: latestConfig.paused,
+      autoSwitchWhenSafe: latestConfig.desktop.autoSwitchWhenSafe,
+    });
+    if (hasFlag(args, "--reopen")) await openChatGPT(latestConfig);
     print(result, json);
     return;
   }

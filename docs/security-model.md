@@ -14,6 +14,7 @@
 - Auth files must be owner-only regular files with no extra hard links; parent directories must be owner-only real directories.
 - Rate limits must be fresh and internally consistent. Conflicting compatibility and detailed snapshots produce unknown quota.
 - Automatic switching requires an approved router build, approved App/Codex versions and matching bidirectional smoke evidence.
+- An App-only update may use the explicit compatibility-renewal flow only when the previously approved router build and Codex version are unchanged. Renewal requires the configured Bundle ID and Team ID, a valid deep/strict code signature, a closed ChatGPT process, a bidirectional smoke round trip, and a confirmed return to the original account. It never enables automatic switching.
 - Low-quota notification delivery never bypasses the existing manual-switch confirmation, graceful-quit requirement, auth transaction, or compatibility gate.
 - A build migration disables automatic switching and invalidates prior approvals and smoke evidence.
 

@@ -72,6 +72,7 @@ export function defaultConfig() {
     desktop: {
       appPath: defaultChatGPTApp(),
       bundleIdentifier: "com.openai.codex",
+      expectedTeamIdentifier: "2DC432GLL2",
       autoSwitchWhenSafe: false,
       approvedAppVersion: null,
       approvedCodexVersion: null,
@@ -109,7 +110,7 @@ function migrateConfig(input) {
   if (!isPlainObject(input)) return input;
   const config = structuredClone(input);
   if (config.version === 1) {
-    config.version = CONFIG_VERSION;
+    config.version = 2;
     config.desktop ??= {};
     config.desktop.approvedRouterBuild = null;
     config.automation ??= {};
@@ -120,6 +121,11 @@ function migrateConfig(input) {
       if (!job.cwds && typeof job.cwd === "string") job.cwds = [job.cwd];
       delete job.cwd;
     }
+  }
+  if (config.version === 2) {
+    config.version = CONFIG_VERSION;
+    config.desktop ??= {};
+    config.desktop.expectedTeamIdentifier = "2DC432GLL2";
   }
   if (config.routerBuild !== ROUTER_BUILD) {
     config.routerBuild = ROUTER_BUILD;
@@ -148,6 +154,7 @@ export function validateConfig(config) {
   if (!isPlainObject(config.desktop)) throw new Error("desktop 必须是对象。");
   requireString(config.desktop.appPath, "desktop.appPath");
   requireString(config.desktop.bundleIdentifier, "desktop.bundleIdentifier");
+  requireString(config.desktop.expectedTeamIdentifier, "desktop.expectedTeamIdentifier");
   requireBoolean(config.desktop.autoSwitchWhenSafe, "desktop.autoSwitchWhenSafe");
   requireString(config.desktop.approvedAppVersion, "desktop.approvedAppVersion", { nullable: true });
   requireString(config.desktop.approvedCodexVersion, "desktop.approvedCodexVersion", { nullable: true });

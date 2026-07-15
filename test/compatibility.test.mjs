@@ -5,7 +5,14 @@ import os from "node:os";
 import path from "node:path";
 import { ROUTER_BUILD } from "../src/build.mjs";
 import { defaultConfig, initializeRuntime, loadRuntime } from "../src/config.mjs";
-import { getInstalledVersions, verifyCompatibilitySmokeEvidence } from "../src/desktop.mjs";
+import {
+  appUpdateRenewalEligibility,
+  checkCompatibility,
+  getInstalledVersions,
+  renewCompatibilityForAppUpdate,
+  verifyCompatibilitySmokeEvidence,
+  verifyTrustedAppSignature,
+} from "../src/desktop.mjs";
 import { runtimePaths } from "../src/paths.mjs";
 
 test("install-time build migration forces auto off, clears approvals and deletes old smoke", async (t) => {
@@ -67,4 +74,162 @@ test("compatibility approval evidence must cover both directions for this build 
   evidence.routerBuild = "old-build";
   await fs.writeFile(runtimePaths(env).compatibilitySmoke, JSON.stringify(evidence), { mode: 0o600 });
   await assert.rejects(verifyCompatibilitySmokeEvidence(config, { env }), /bidirectional_smoke_required/);
+});
+
+test("an App-only version change exposes renewal without weakening other gates", async () => {
+  const config = defaultConfig();
+  config.desktop.approvedAppVersion = "old-app";
+  config.desktop.approvedCodexVersion = "codex-stable";
+  config.desktop.approvedRouterBuild = ROUTER_BUILD;
+  const installed = {
+    bundleIdentifier: config.desktop.bundleIdentifier,
+    appVersion: "new-app",
+    codexVersion: "codex-stable",
+    routerBuild: ROUTER_BUILD,
+  };
+  assert.deepEqual(appUpdateRenewalEligibility(config, installed), {
+    eligible: true,
+    reasonCode: "app_version_changed",
+  });
+  const compatibility = await checkCompatibility(config, {
+    installedVersions: async () => installed,
+  });
+  assert.equal(compatibility.approved, false);
+  assert.equal(compatibility.renewalEligible, true);
+  assert.equal(compatibility.reasonCode, "app_version_changed_renewal_available");
+
+  installed.codexVersion = "codex-changed";
+  const blocked = await checkCompatibility(config, {
+    installedVersions: async () => installed,
+  });
+  assert.equal(blocked.renewalEligible, false);
+  assert.equal(blocked.renewalReasonCode, "codex_version_changed");
+});
+
+test("renewal requires a valid signature identity", async () => {
+  const config = defaultConfig();
+  assert.deepEqual(
+    await verifyTrustedAppSignature(config, {
+      signatureInspector: async () => ({
+        identifier: config.desktop.bundleIdentifier,
+        teamIdentifier: config.desktop.expectedTeamIdentifier,
+      }),
+    }),
+    {
+      identifier: config.desktop.bundleIdentifier,
+      teamIdentifier: config.desktop.expectedTeamIdentifier,
+    },
+  );
+  await assert.rejects(
+    verifyTrustedAppSignature(config, {
+      signatureInspector: async () => ({
+        identifier: config.desktop.bundleIdentifier,
+        teamIdentifier: "unexpected-team",
+      }),
+    }),
+    /app_signature_team_mismatch/,
+  );
+  await assert.rejects(
+    verifyTrustedAppSignature(config, {
+      signatureInspector: async () => {
+        throw new Error("invalid signature");
+      },
+    }),
+    /app_signature_invalid/,
+  );
+});
+
+test("App update renewal round-trips accounts, returns to the original and keeps auto off", async () => {
+  const config = defaultConfig();
+  config.desktop.approvedAppVersion = "old-app";
+  config.desktop.approvedCodexVersion = "codex-stable";
+  config.desktop.approvedRouterBuild = ROUTER_BUILD;
+  config.desktop.autoSwitchWhenSafe = true;
+  const calls = [];
+  let desktopAccountId = "account-2";
+  const installed = {
+    bundleIdentifier: config.desktop.bundleIdentifier,
+    appVersion: "new-app",
+    codexVersion: "codex-stable",
+    routerBuild: ROUTER_BUILD,
+  };
+  const result = await renewCompatibilityForAppUpdate(config, {
+    compatibilityChecker: async () => ({ renewalEligible: true }),
+    signatureVerifier: async () => ({ verified: true }),
+    appRunning: async () => false,
+    desktopReader: async () => ({ accountId: desktopAccountId }),
+    switcher: async (_config, target, options) => {
+      calls.push({ target, options });
+      desktopAccountId = target;
+      return { switched: true, accountId: target };
+    },
+    smokeVerifier: async () => ({ installed, bidirectionalSmoke: true }),
+  });
+  assert.deepEqual(calls.map((call) => call.target), ["account-1", "account-2"]);
+  assert.ok(calls.every((call) => call.options.requireApprovedVersion === false));
+  assert.ok(calls.every((call) => call.options.smokeTest === true));
+  assert.equal(result.originalAccountId, "account-2");
+  assert.equal(config.desktop.approvedAppVersion, "new-app");
+  assert.equal(config.desktop.approvedCodexVersion, "codex-stable");
+  assert.equal(config.desktop.approvedRouterBuild, ROUTER_BUILD);
+  assert.equal(config.desktop.autoSwitchWhenSafe, false);
+});
+
+test("failed return smoke retries the original account and does not renew approval", async () => {
+  const config = defaultConfig();
+  config.desktop.approvedAppVersion = "old-app";
+  config.desktop.approvedCodexVersion = "codex-stable";
+  config.desktop.approvedRouterBuild = ROUTER_BUILD;
+  const calls = [];
+  let desktopAccountId = "account-2";
+  await assert.rejects(
+    renewCompatibilityForAppUpdate(config, {
+      compatibilityChecker: async () => ({ renewalEligible: true }),
+      signatureVerifier: async () => ({ verified: true }),
+      appRunning: async () => false,
+      desktopReader: async () => ({ accountId: desktopAccountId }),
+      switcher: async (_config, target) => {
+        calls.push(target);
+        if (target === "account-2" && calls.length === 2) throw new Error("return_smoke_failed");
+        desktopAccountId = target;
+        return { switched: true, accountId: target };
+      },
+      smokeVerifier: async () => {
+        throw new Error("must_not_verify");
+      },
+    }),
+    /return_smoke_failed/,
+  );
+  assert.deepEqual(calls, ["account-1", "account-2", "account-2"]);
+  assert.equal(config.desktop.approvedAppVersion, "old-app");
+});
+
+test("a post-commit smoke write failure still restores the original account", async () => {
+  const config = defaultConfig();
+  config.desktop.approvedAppVersion = "old-app";
+  config.desktop.approvedCodexVersion = "codex-stable";
+  config.desktop.approvedRouterBuild = ROUTER_BUILD;
+  const calls = [];
+  let desktopAccountId = "account-2";
+  await assert.rejects(
+    renewCompatibilityForAppUpdate(config, {
+      compatibilityChecker: async () => ({ renewalEligible: true }),
+      signatureVerifier: async () => ({ verified: true }),
+      appRunning: async () => false,
+      desktopReader: async () => ({ accountId: desktopAccountId }),
+      switcher: async (_config, target) => {
+        calls.push(target);
+        desktopAccountId = target;
+        if (calls.length === 1) throw new Error("smoke_evidence_write_failed");
+        return { switched: true, accountId: target };
+      },
+      smokeVerifier: async () => {
+        throw new Error("must_not_verify");
+      },
+    }),
+    /smoke_evidence_write_failed/,
+  );
+  assert.deepEqual(calls, ["account-1", "account-2"]);
+  assert.equal(desktopAccountId, "account-2");
+  assert.equal(config.desktop.approvedAppVersion, "old-app");
 });

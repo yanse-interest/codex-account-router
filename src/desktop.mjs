@@ -66,9 +66,65 @@ export async function getInstalledVersions(config) {
   return { bundleIdentifier, appVersion, codexVersion, routerBuild: ROUTER_BUILD };
 }
 
-export async function checkCompatibility(config) {
+export function appUpdateRenewalEligibility(config, installed) {
+  if (installed.bundleIdentifier !== config.desktop.bundleIdentifier) {
+    return { eligible: false, reasonCode: "bundle_identifier_changed" };
+  }
+  if (config.routerBuild !== ROUTER_BUILD) {
+    return { eligible: false, reasonCode: "router_build_mismatch" };
+  }
+  if (!config.desktop.approvedAppVersion ||
+      !config.desktop.approvedCodexVersion ||
+      !config.desktop.approvedRouterBuild) {
+    return { eligible: false, reasonCode: "previous_approval_missing" };
+  }
+  if (config.desktop.approvedRouterBuild !== ROUTER_BUILD) {
+    return { eligible: false, reasonCode: "approved_router_build_changed" };
+  }
+  if (config.desktop.approvedCodexVersion !== installed.codexVersion) {
+    return { eligible: false, reasonCode: "codex_version_changed" };
+  }
+  if (config.desktop.approvedAppVersion === installed.appVersion) {
+    return { eligible: false, reasonCode: "app_version_unchanged" };
+  }
+  return { eligible: true, reasonCode: "app_version_changed" };
+}
+
+async function inspectAppSignature(appPath) {
+  await execFile("/usr/bin/codesign", ["--verify", "--deep", "--strict", appPath]);
+  const { stderr } = await execFile("/usr/bin/codesign", ["-dv", "--verbose=4", appPath], {
+    encoding: "utf8",
+  });
+  const identifier = stderr.match(/^Identifier=(.+)$/m)?.[1]?.trim() || null;
+  const teamIdentifier = stderr.match(/^TeamIdentifier=(.+)$/m)?.[1]?.trim() || null;
+  return { identifier, teamIdentifier };
+}
+
+export async function verifyTrustedAppSignature(
+  config,
+  { signatureInspector = inspectAppSignature } = {},
+) {
+  let signature;
   try {
-    const installed = await getInstalledVersions(config);
+    signature = await signatureInspector(config.desktop.appPath);
+  } catch {
+    throw new Error("app_signature_invalid");
+  }
+  if (signature.identifier !== config.desktop.bundleIdentifier) {
+    throw new Error("app_signature_identifier_mismatch");
+  }
+  if (signature.teamIdentifier !== config.desktop.expectedTeamIdentifier) {
+    throw new Error("app_signature_team_mismatch");
+  }
+  return signature;
+}
+
+export async function checkCompatibility(
+  config,
+  { installedVersions = getInstalledVersions } = {},
+) {
+  try {
+    const installed = await installedVersions(config);
     const bundleMatches = installed.bundleIdentifier === config.desktop.bundleIdentifier;
     const buildMatches = config.routerBuild === ROUTER_BUILD;
     const approved =
@@ -77,18 +133,23 @@ export async function checkCompatibility(config) {
       config.desktop.approvedAppVersion === installed.appVersion &&
       config.desktop.approvedCodexVersion === installed.codexVersion &&
       config.desktop.approvedRouterBuild === ROUTER_BUILD;
+    const renewal = appUpdateRenewalEligibility(config, installed);
     return {
       installed,
       bundleMatches,
       buildMatches,
       approved,
+      renewalEligible: !approved && renewal.eligible,
+      renewalReasonCode: approved ? "already_approved" : renewal.reasonCode,
       reasonCode: !bundleMatches
         ? "bundle_identifier_changed"
         : !buildMatches
           ? "router_build_mismatch"
           : approved
             ? "approved"
-            : "version_or_build_not_approved",
+            : renewal.eligible
+              ? "app_version_changed_renewal_available"
+              : "version_or_build_not_approved",
     };
   } catch {
     return {
@@ -96,6 +157,8 @@ export async function checkCompatibility(config) {
       bundleMatches: false,
       buildMatches: config.routerBuild === ROUTER_BUILD,
       approved: false,
+      renewalEligible: false,
+      renewalReasonCode: "version_probe_failed",
       reasonCode: "version_probe_failed",
     };
   }
@@ -405,6 +468,84 @@ export async function verifyCompatibilitySmokeEvidence(config, { env = process.e
     Boolean(evidence.directions?.[`${second}->${first}`]?.completedAt);
   if (!ok) throw new Error("bidirectional_smoke_required_for_build");
   return { installed, routerBuild: ROUTER_BUILD, bidirectionalSmoke: true };
+}
+
+export async function renewCompatibilityForAppUpdate(
+  config,
+  {
+    env = process.env,
+    compatibilityChecker = checkCompatibility,
+    signatureVerifier = verifyTrustedAppSignature,
+    appRunning = isChatGPTAppRunning,
+    desktopReader = readDesktopCurrent,
+    switcher = switchDesktopAccount,
+    smokeVerifier = verifyCompatibilitySmokeEvidence,
+  } = {},
+) {
+  const compatibility = await compatibilityChecker(config);
+  if (!compatibility.renewalEligible) {
+    throw new Error("compatibility_renewal_not_eligible");
+  }
+  await signatureVerifier(config);
+  if (await appRunning(env)) throw new Error("app_must_be_closed_for_compatibility_renewal");
+
+  const current = await desktopReader(env);
+  if (!current?.accountId) throw new Error("desktop_account_unknown");
+  const original = accountById(config, current.accountId);
+  const target = config.accounts.find((account) => account.id !== original.id);
+  if (!target) throw new Error("unknown_account");
+
+  const ensureOriginalAccount = async () => {
+    try {
+      if ((await desktopReader(env))?.accountId === original.id) return;
+    } catch {
+      // Attempt the authenticated return below when mapping readback is unavailable.
+    }
+    try {
+      await switcher(config, original.id, {
+        env,
+        requireApprovedVersion: false,
+        smokeTest: true,
+      });
+      if ((await desktopReader(env))?.accountId !== original.id) {
+        throw new Error("original_account_not_confirmed");
+      }
+    } catch {
+      throw new Error("compatibility_renewal_return_failed");
+    }
+  };
+
+  try {
+    await switcher(config, target.id, {
+      env,
+      requireApprovedVersion: false,
+      smokeTest: true,
+    });
+    await switcher(config, original.id, {
+      env,
+      requireApprovedVersion: false,
+      smokeTest: true,
+    });
+    await ensureOriginalAccount();
+  } catch (error) {
+    await ensureOriginalAccount();
+    throw error;
+  }
+
+  const smoke = await smokeVerifier(config, { env });
+  config.desktop.approvedAppVersion = smoke.installed.appVersion;
+  config.desktop.approvedCodexVersion = smoke.installed.codexVersion;
+  config.desktop.approvedRouterBuild = ROUTER_BUILD;
+  config.desktop.autoSwitchWhenSafe = false;
+  return {
+    approved: true,
+    renewed: true,
+    originalAccountId: original.id,
+    appVersion: smoke.installed.appVersion,
+    codexVersion: smoke.installed.codexVersion,
+    routerBuild: ROUTER_BUILD,
+    autoSwitchWhenSafe: false,
+  };
 }
 
 export async function switchDesktopAccount(
