@@ -1,7 +1,11 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { CONFIG_VERSION, ROUTER_BUILD } from "./build.mjs";
+import {
+  COMPATIBILITY_RENEWAL_PREDECESSOR_BUILDS,
+  CONFIG_VERSION,
+  ROUTER_BUILD,
+} from "./build.mjs";
 import { ensureDirectory, readJson, writeJsonAtomic } from "./io.mjs";
 import { withProcessLock } from "./lock.mjs";
 import { defaultChatGPTApp, defaultCodexBinary, expandHome, runtimePaths } from "./paths.mjs";
@@ -128,12 +132,22 @@ function migrateConfig(input) {
     config.desktop.expectedTeamIdentifier = "2DC432GLL2";
   }
   if (config.routerBuild !== ROUTER_BUILD) {
+    const previousRouterBuild = config.routerBuild;
+    const preserveRenewalProvenance =
+      COMPATIBILITY_RENEWAL_PREDECESSOR_BUILDS.includes(previousRouterBuild) &&
+      config.desktop?.approvedRouterBuild === previousRouterBuild &&
+      typeof config.desktop?.approvedAppVersion === "string" &&
+      config.desktop.approvedAppVersion.length > 0 &&
+      typeof config.desktop?.approvedCodexVersion === "string" &&
+      config.desktop.approvedCodexVersion.length > 0;
     config.routerBuild = ROUTER_BUILD;
     config.desktop ??= {};
     config.desktop.autoSwitchWhenSafe = false;
-    config.desktop.approvedAppVersion = null;
-    config.desktop.approvedCodexVersion = null;
-    config.desktop.approvedRouterBuild = null;
+    if (!preserveRenewalProvenance) {
+      config.desktop.approvedAppVersion = null;
+      config.desktop.approvedCodexVersion = null;
+      config.desktop.approvedRouterBuild = null;
+    }
   }
   return config;
 }

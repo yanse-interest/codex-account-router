@@ -4,7 +4,10 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 import { readAccountIdentity } from "./app-server-client.mjs";
-import { ROUTER_BUILD } from "./build.mjs";
+import {
+  COMPATIBILITY_RENEWAL_PREDECESSOR_BUILDS,
+  ROUTER_BUILD,
+} from "./build.mjs";
 import {
   assertSecureDirectory,
   assertSecureRegularFile,
@@ -66,7 +69,7 @@ export async function getInstalledVersions(config) {
   return { bundleIdentifier, appVersion, codexVersion, routerBuild: ROUTER_BUILD };
 }
 
-export function appUpdateRenewalEligibility(config, installed) {
+export function officialUpdateRenewalEligibility(config, installed) {
   if (installed.bundleIdentifier !== config.desktop.bundleIdentifier) {
     return { eligible: false, reasonCode: "bundle_identifier_changed" };
   }
@@ -78,17 +81,29 @@ export function appUpdateRenewalEligibility(config, installed) {
       !config.desktop.approvedRouterBuild) {
     return { eligible: false, reasonCode: "previous_approval_missing" };
   }
-  if (config.desktop.approvedRouterBuild !== ROUTER_BUILD) {
+  if (config.desktop.approvedRouterBuild !== ROUTER_BUILD &&
+      !COMPATIBILITY_RENEWAL_PREDECESSOR_BUILDS.includes(
+        config.desktop.approvedRouterBuild,
+      )) {
     return { eligible: false, reasonCode: "approved_router_build_changed" };
   }
-  if (config.desktop.approvedCodexVersion !== installed.codexVersion) {
-    return { eligible: false, reasonCode: "codex_version_changed" };
+  const appChanged = config.desktop.approvedAppVersion !== installed.appVersion;
+  const codexChanged = config.desktop.approvedCodexVersion !== installed.codexVersion;
+  if (!appChanged && !codexChanged) {
+    return { eligible: false, reasonCode: "approved_versions_unchanged" };
   }
-  if (config.desktop.approvedAppVersion === installed.appVersion) {
-    return { eligible: false, reasonCode: "app_version_unchanged" };
-  }
-  return { eligible: true, reasonCode: "app_version_changed" };
+  return {
+    eligible: true,
+    reasonCode: appChanged && codexChanged
+      ? "app_and_codex_versions_changed"
+      : appChanged
+        ? "app_version_changed"
+        : "codex_version_changed",
+  };
 }
+
+// Retain the original export for callers that adopted the v0.6 API name.
+export const appUpdateRenewalEligibility = officialUpdateRenewalEligibility;
 
 async function inspectAppSignature(appPath) {
   await execFile("/usr/bin/codesign", ["--verify", "--deep", "--strict", appPath]);
@@ -133,7 +148,7 @@ export async function checkCompatibility(
       config.desktop.approvedAppVersion === installed.appVersion &&
       config.desktop.approvedCodexVersion === installed.codexVersion &&
       config.desktop.approvedRouterBuild === ROUTER_BUILD;
-    const renewal = appUpdateRenewalEligibility(config, installed);
+    const renewal = officialUpdateRenewalEligibility(config, installed);
     return {
       installed,
       bundleMatches,
@@ -148,7 +163,7 @@ export async function checkCompatibility(
           : approved
             ? "approved"
             : renewal.eligible
-              ? "app_version_changed_renewal_available"
+              ? "official_update_renewal_available"
               : "version_or_build_not_approved",
     };
   } catch {
@@ -477,6 +492,8 @@ export async function renewCompatibilityForAppUpdate(
     compatibilityChecker = checkCompatibility,
     signatureVerifier = verifyTrustedAppSignature,
     appRunning = isChatGPTAppRunning,
+    quitApp = quitChatGPTGracefully,
+    quitRunningApp = false,
     desktopReader = readDesktopCurrent,
     switcher = switchDesktopAccount,
     smokeVerifier = verifyCompatibilitySmokeEvidence,
@@ -487,7 +504,11 @@ export async function renewCompatibilityForAppUpdate(
     throw new Error("compatibility_renewal_not_eligible");
   }
   await signatureVerifier(config);
-  if (await appRunning(env)) throw new Error("app_must_be_closed_for_compatibility_renewal");
+  if (await appRunning(env)) {
+    if (!quitRunningApp) throw new Error("app_must_be_closed_for_compatibility_renewal");
+    await quitApp();
+    if (await appRunning(env)) throw new Error("app_must_be_closed_for_compatibility_renewal");
+  }
 
   const current = await desktopReader(env);
   if (!current?.accountId) throw new Error("desktop_account_unknown");

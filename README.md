@@ -14,7 +14,7 @@
 - **切换后自动回来：**正常退出 ChatGPT，安全更换账号，再自动重新打开；不会强杀 ChatGPT。
 - **可选自动接力：**只有你主动开启后，才会在 ChatGPT 已关闭且所有安全检查通过时自动选择额度更充足的账号。
 
-两个账号在额度路由中地位相同；指定“报告账号”只用于固定报告来源，不代表主账号。当前源码版本为 `0.6.0`，公开仓库不包含真实账号、认证内容、额度记录或个人运行日志。
+两个账号在额度路由中地位相同；指定“报告账号”只用于固定报告来源，不代表主账号。当前源码版本为 `0.7.0`，公开仓库不包含真实账号、认证内容、额度记录或个人运行日志。
 
 ## 安全模型
 
@@ -26,8 +26,9 @@
 - 安全切换在重开前等待 ChatGPT 稳定退出，并确认新进程已启动；若 LaunchServices 吞掉首次请求，会有界重试后明确失败。
 - 同一 `CODEX_HOME` 的 App Server 会话串行，子进程使用独立进程组并进行有界清理。
 - compatibility 同时锁定 router build、ChatGPT App 版本和 Codex CLI 版本；批准前要求当前 build 的双向 smoke。
-- 仅 ChatGPT App 版本变化、而 router build 与 Codex CLI 仍匹配旧批准时，菜单可在 ChatGPT 已关闭的边界执行一次签名校验和双向往返 smoke，回到原账号后续签批准；任何其他变化仍要求完整验收。
+- 官方 ChatGPT 更新导致 App、内置 Codex 或两者版本变化时，只要 router build 仍匹配旧批准，菜单就会显示“检测到官方更新，待验证”。用户确认后，路由器请求 App 正常退出，校验 Bundle ID、Team ID 与 deep/strict 签名，完成双向往返 smoke 并回到原账号后续签批准；无法正常退出或身份不匹配时 fail closed。
 - 新 build 迁移会清除旧批准、旧 smoke，并强制 `autoSwitchWhenSafe=false`。
+- v0.7 安装时只为明确列入白名单的 v0.6 直升保留上一组 App/Codex/router 批准值作为一次性续批来源；该旧批准不会让新 build 进入 approved，旧 smoke 仍删除，必须由 v0.7 完成新的签名校验和双向 smoke 后才能恢复批准。
 - 安装器会先卸载旧的 `com.shiba.codex-account-router` LaunchAgent；新 daemon 成功加载后将旧 plist 移入 runtime 回滚目录，避免旧、新标签在登录后同时启动。新 daemon 加载失败时会恢复旧 LaunchAgent。
 - 路由状态转换与通知排队、送达、操作事件以槽位编号写入最多 200 条的本机脱敏账本；不写邮箱、token、auth、cookie 或配置标签。
 - 可用 `routerctl events --json` 只读查看该账本，事后确认阈值提醒是否排队、送达或进入安全切换入口。
@@ -91,13 +92,13 @@ npm run check
 
 普通菜单切换不记录 smoke，未批准版本会拒绝普通切换。
 
-后续若只有 ChatGPT App 版本更新，先正常退出 ChatGPT，再从菜单选择“重新验证兼容性”，或执行：
+后续若官方更新改变了 ChatGPT App、内置 Codex 或两者版本，从菜单选择“验证更新并继续使用”，或执行：
 
 ```bash
-routerctl compatibility renew --reopen
+routerctl compatibility renew --quit-app --reopen
 ```
 
-续批只接受旧批准中的 Codex CLI 与 router build 均未变化、官方代码签名身份匹配的情况；它会双向切换并返回原账号，成功后仍保持自动路由关闭。Codex、router build、Bundle ID 或签名身份变化时继续 fail closed。
+续批要求 router build 仍匹配旧批准，并验证当前 App 的 Bundle ID、官方 Team ID 与 deep/strict 代码签名；它会正常退出 App、双向切换并返回原账号，成功后重新打开 App，且自动路由仍保持关闭。router build、Bundle ID 或签名身份变化时继续 fail closed。
 
 ## Automation audit
 

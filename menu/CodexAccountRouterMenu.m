@@ -371,18 +371,21 @@ static BOOL CARAcquireSingleInstanceLock(void) {
     NSString *build = [installed[@"routerBuild"] isKindOfClass:NSString.class]
         ? installed[@"routerBuild"]
         : @"unknown";
-    NSString *compatibilityText = [NSString stringWithFormat:@"兼容性：%@ · %@ · %@",
-        [compatibility[@"approved"] boolValue] ? @"已批准" : @"未批准",
-        compatibility[@"reasonCode"] ?: @"unknown",
+    BOOL renewalEligible = [compatibility[@"renewalEligible"] boolValue];
+    NSString *compatibilityStatus = [compatibility[@"approved"] boolValue]
+        ? @"已批准"
+        : (renewalEligible ? @"检测到官方更新，待验证" : @"未批准");
+    NSString *compatibilityText = [NSString stringWithFormat:@"兼容性：%@ · %@",
+        compatibilityStatus,
         build];
     NSMenuItem *compatibilityItem = [[NSMenuItem alloc] initWithTitle:compatibilityText
                                                               action:nil
                                                        keyEquivalent:@""];
     compatibilityItem.enabled = NO;
     [menu addItem:compatibilityItem];
-    if ([compatibility[@"renewalEligible"] boolValue]) {
+    if (renewalEligible) {
       NSMenuItem *renewCompatibility = [[NSMenuItem alloc]
-          initWithTitle:@"重新验证兼容性…"
+          initWithTitle:@"验证更新并继续使用…"
                  action:@selector(renewCompatibility)
           keyEquivalent:@""];
       renewCompatibility.target = self;
@@ -616,14 +619,14 @@ didReceiveNotificationResponse:(UNNotificationResponse *)response
 
 - (void)renewCompatibility {
   NSAlert *alert = [[NSAlert alloc] init];
-  alert.messageText = @"重新验证这个 ChatGPT 版本？";
-  alert.informativeText = @"请先正常退出 ChatGPT。路由器将验证官方签名，自动切到另一账号再切回当前账号；全部通过后续签批准并重新打开 ChatGPT。自动路由仍保持关闭。";
-  [alert addButtonWithTitle:@"开始验证"];
+  alert.messageText = @"验证更新并继续使用？";
+  alert.informativeText = @"请先保存或结束正在运行的任务。路由器会请求 ChatGPT 正常退出，验证官方签名，切到另一账号再切回当前账号；全部通过后恢复兼容性并重新打开 ChatGPT。无法正常退出时会停止，不会强杀进程或替换认证。自动路由仍保持关闭。";
+  [alert addButtonWithTitle:@"退出并验证"];
   [alert addButtonWithTitle:@"取消"];
   [NSApp activateIgnoringOtherApps:YES];
   if ([alert runModal] != NSAlertFirstButtonReturn) return;
   __weak typeof(self) weakSelf = self;
-  [self runRouter:@[@"compatibility", @"renew", @"--reopen"]
+  [self runRouter:@[@"compatibility", @"renew", @"--quit-app", @"--reopen"]
         showFailure:YES
          completion:^(BOOL success) { [weakSelf refreshInBackground]; }];
 }

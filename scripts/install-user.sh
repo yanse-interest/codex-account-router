@@ -119,4 +119,4 @@ if [ "$ACTIVATE" != "1" ]; then
   open "$APP_DEST"
 fi
 
-printf '%s\n' "已整体替换 Codex 账号路由器；新 build 的旧批准与自动切换均已清除。"
+printf '%s\n' "已整体替换 Codex 账号路由器；自动切换已关闭，旧批准不会直接批准新 build。"

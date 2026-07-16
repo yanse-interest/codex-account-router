@@ -44,6 +44,48 @@ test("install-time build migration forces auto off, clears approvals and deletes
   await assert.rejects(fs.access(runtimePaths(env).compatibilitySmoke), { code: "ENOENT" });
 });
 
+test("the allowlisted predecessor approval is retained only as renewal provenance", async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "codex-router-renewal-provenance-"));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const runtime = path.join(root, "runtime");
+  await fs.mkdir(runtime, { recursive: true, mode: 0o700 });
+  const predecessor = "0.6.0+20260714.compatibility-renewal.1";
+  const config = defaultConfig();
+  config.routerBuild = predecessor;
+  config.desktop.autoSwitchWhenSafe = true;
+  config.desktop.approvedAppVersion = "approved-app";
+  config.desktop.approvedCodexVersion = "approved-codex";
+  config.desktop.approvedRouterBuild = predecessor;
+  config.ambientCodexHome = path.join(root, "ambient");
+  config.accounts[0].home = path.join(root, "account-1");
+  config.accounts[1].home = path.join(root, "account-2");
+  const projectConfig = path.join(root, "project-config.json");
+  await fs.writeFile(projectConfig, JSON.stringify(config));
+  const env = { ...process.env, CAR_RUNTIME_DIR: runtime };
+  await fs.writeFile(runtimePaths(env).compatibilitySmoke, JSON.stringify({ routerBuild: predecessor }));
+
+  await initializeRuntime({ env, projectConfig });
+  const migrated = (await loadRuntime(env)).config;
+  assert.equal(migrated.routerBuild, ROUTER_BUILD);
+  assert.equal(migrated.desktop.autoSwitchWhenSafe, false);
+  assert.equal(migrated.desktop.approvedAppVersion, "approved-app");
+  assert.equal(migrated.desktop.approvedCodexVersion, "approved-codex");
+  assert.equal(migrated.desktop.approvedRouterBuild, predecessor);
+  await assert.rejects(fs.access(runtimePaths(env).compatibilitySmoke), { code: "ENOENT" });
+
+  const compatibility = await checkCompatibility(migrated, {
+    installedVersions: async () => ({
+      bundleIdentifier: migrated.desktop.bundleIdentifier,
+      appVersion: "updated-app",
+      codexVersion: "updated-codex",
+      routerBuild: ROUTER_BUILD,
+    }),
+  });
+  assert.equal(compatibility.approved, false);
+  assert.equal(compatibility.renewalEligible, true);
+  assert.equal(compatibility.renewalReasonCode, "app_and_codex_versions_changed");
+});
+
 test("compatibility approval evidence must cover both directions for this build and versions", async (t) => {
   const codexBinary = "/Applications/ChatGPT.app/Contents/Resources/codex";
   try {
@@ -76,7 +118,7 @@ test("compatibility approval evidence must cover both directions for this build 
   await assert.rejects(verifyCompatibilitySmokeEvidence(config, { env }), /bidirectional_smoke_required/);
 });
 
-test("an App-only version change exposes renewal without weakening other gates", async () => {
+test("an official App or bundled Codex update exposes renewal without weakening build gates", async () => {
   const config = defaultConfig();
   config.desktop.approvedAppVersion = "old-app";
   config.desktop.approvedCodexVersion = "codex-stable";
@@ -96,14 +138,38 @@ test("an App-only version change exposes renewal without weakening other gates",
   });
   assert.equal(compatibility.approved, false);
   assert.equal(compatibility.renewalEligible, true);
-  assert.equal(compatibility.reasonCode, "app_version_changed_renewal_available");
+  assert.equal(compatibility.reasonCode, "official_update_renewal_available");
 
   installed.codexVersion = "codex-changed";
+  assert.deepEqual(appUpdateRenewalEligibility(config, installed), {
+    eligible: true,
+    reasonCode: "app_and_codex_versions_changed",
+  });
+  const appAndCodexUpdate = await checkCompatibility(config, {
+    installedVersions: async () => installed,
+  });
+  assert.equal(appAndCodexUpdate.renewalEligible, true);
+  assert.equal(appAndCodexUpdate.renewalReasonCode, "app_and_codex_versions_changed");
+
+  installed.appVersion = "old-app";
+  assert.deepEqual(appUpdateRenewalEligibility(config, installed), {
+    eligible: true,
+    reasonCode: "codex_version_changed",
+  });
+
+  installed.codexVersion = "codex-stable";
+  assert.deepEqual(appUpdateRenewalEligibility(config, installed), {
+    eligible: false,
+    reasonCode: "approved_versions_unchanged",
+  });
+
+  config.desktop.approvedRouterBuild = "old-router";
+  installed.appVersion = "new-app";
   const blocked = await checkCompatibility(config, {
     installedVersions: async () => installed,
   });
   assert.equal(blocked.renewalEligible, false);
-  assert.equal(blocked.renewalReasonCode, "codex_version_changed");
+  assert.equal(blocked.renewalReasonCode, "approved_router_build_changed");
 });
 
 test("renewal requires a valid signature identity", async () => {
@@ -173,6 +239,54 @@ test("App update renewal round-trips accounts, returns to the original and keeps
   assert.equal(config.desktop.approvedCodexVersion, "codex-stable");
   assert.equal(config.desktop.approvedRouterBuild, ROUTER_BUILD);
   assert.equal(config.desktop.autoSwitchWhenSafe, false);
+});
+
+test("renewal can gracefully quit a running App when explicitly requested", async () => {
+  const config = defaultConfig();
+  const calls = [];
+  let running = true;
+  let desktopAccountId = "account-1";
+  await renewCompatibilityForAppUpdate(config, {
+    compatibilityChecker: async () => ({ renewalEligible: true }),
+    signatureVerifier: async () => ({ verified: true }),
+    appRunning: async () => running,
+    quitRunningApp: true,
+    quitApp: async () => {
+      calls.push("quit");
+      running = false;
+    },
+    desktopReader: async () => ({ accountId: desktopAccountId }),
+    switcher: async (_config, target) => {
+      calls.push(target);
+      desktopAccountId = target;
+      return { switched: true, accountId: target };
+    },
+    smokeVerifier: async () => ({
+      installed: {
+        appVersion: "new-app",
+        codexVersion: "new-codex",
+      },
+      bidirectionalSmoke: true,
+    }),
+  });
+  assert.deepEqual(calls, ["quit", "account-2", "account-1"]);
+});
+
+test("renewal never quits a running App without explicit authorization", async () => {
+  const config = defaultConfig();
+  let quitCalled = false;
+  await assert.rejects(
+    renewCompatibilityForAppUpdate(config, {
+      compatibilityChecker: async () => ({ renewalEligible: true }),
+      signatureVerifier: async () => ({ verified: true }),
+      appRunning: async () => true,
+      quitApp: async () => {
+        quitCalled = true;
+      },
+    }),
+    /app_must_be_closed_for_compatibility_renewal/,
+  );
+  assert.equal(quitCalled, false);
 });
 
 test("failed return smoke retries the original account and does not renew approval", async () => {

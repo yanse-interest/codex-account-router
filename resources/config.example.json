@@ -1,6 +1,6 @@
 {
   "version": 3,
-  "routerBuild": "0.6.0+20260714.compatibility-renewal.1",
+  "routerBuild": "0.7.0+20260716.update-continuity.1",
   "warningThresholdPercent": 2,
   "pollIntervalSeconds": 60,
   "staleAfterSeconds": 300,
