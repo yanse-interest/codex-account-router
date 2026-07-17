@@ -6,6 +6,7 @@ import { acquireProcessLock } from "./lock.mjs";
 import { appServerLockPath } from "./paths.mjs";
 
 const DEFAULT_TIMEOUT_MS = 30_000;
+const DEFAULT_LOCK_WAIT_MS = 35_000;
 const GRACEFUL_CLOSE_MS = 500;
 const TERMINATE_CLOSE_MS = 1_000;
 const execFile = promisify(execFileCallback);
@@ -50,6 +51,7 @@ export class AppServerClient {
     codexBinary,
     codexHome,
     requestTimeoutMs = DEFAULT_TIMEOUT_MS,
+    lockWaitMs = DEFAULT_LOCK_WAIT_MS,
     processGroupInspector = null,
     processGroupSignaler = null,
     processGroupTimeoutMs = TERMINATE_CLOSE_MS,
@@ -57,6 +59,7 @@ export class AppServerClient {
     this.codexBinary = codexBinary;
     this.codexHome = codexHome;
     this.requestTimeoutMs = requestTimeoutMs;
+    this.lockWaitMs = lockWaitMs;
     this.nextId = 1;
     this.pending = new Map();
     this.notificationWaiters = [];
@@ -70,7 +73,9 @@ export class AppServerClient {
 
   async start() {
     if (this.child) return;
-    this.processLock = await acquireProcessLock(appServerLockPath(this.codexHome));
+    this.processLock = await acquireProcessLock(appServerLockPath(this.codexHome), {
+      waitMs: this.lockWaitMs,
+    });
     try {
       this.child = spawn(this.codexBinary, ["app-server", "--stdio"], {
         env: { ...process.env, CODEX_HOME: this.codexHome },

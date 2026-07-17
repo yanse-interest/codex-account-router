@@ -58,12 +58,47 @@ test("App Server sessions for the same CODEX_HOME cannot overlap", async (t) => 
   const second = new AppServerClient({
     codexBinary: fake,
     codexHome: home,
+    lockWaitMs: 0,
     processGroupInspector: async () => false,
   });
   await first.start();
   await assert.rejects(second.start(), /operation_locked/);
   await first.close();
   await second.start();
+  await second.close();
+});
+
+test("a same-home App Server session waits for a transient holder", async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "codex-router-app-server-wait-"));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const fake = path.join(root, "fake-app-server.sh");
+  await fs.writeFile(fake, [
+    "#!/bin/sh",
+    "while IFS= read -r line; do",
+    "  case \"$line\" in",
+    "    *'\"id\":1'*) printf '%s\\n' '{\"id\":1,\"result\":{}}' ;;",
+    "  esac",
+    "done",
+  ].join("\n"), { mode: 0o700 });
+  await fs.chmod(fake, 0o700);
+  const home = path.join(root, "home");
+  await fs.mkdir(home, { mode: 0o700 });
+  const first = new AppServerClient({
+    codexBinary: fake,
+    codexHome: home,
+    processGroupInspector: async () => false,
+  });
+  const second = new AppServerClient({
+    codexBinary: fake,
+    codexHome: home,
+    lockWaitMs: 1_000,
+    processGroupInspector: async () => false,
+  });
+  await first.start();
+  const secondStarted = second.start();
+  await new Promise((resolve) => setTimeout(resolve, 75));
+  await first.close();
+  await secondStarted;
   await second.close();
 });
 

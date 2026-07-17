@@ -28,7 +28,7 @@ import {
   switchDesktopAccount,
   verifyCompatibilitySmokeEvidence,
 } from "../src/desktop.mjs";
-import { assertSecureRegularFile, readJson } from "../src/io.mjs";
+import { assertSecureRegularFile, readJson, safeErrorCode } from "../src/io.mjs";
 import { runtimePaths } from "../src/paths.mjs";
 import {
   markNotificationAction,
@@ -96,8 +96,18 @@ function friendlyError(error) {
     router_build_mismatch: "运行时配置与当前 router build 不一致，自动切换保持关闭。",
     app_server_exit_failed: "App Server 最终未能确认退出，已停止后续操作。",
     app_server_process_group_residual: "App Server 进程组仍有残留，已停止后续操作。",
+    app_server_request_failed: "官方 App Server 本次请求失败，请稍后重试；如持续出现请重新登录该账号。",
+    app_server_request_timeout: "官方 App Server 响应超时，请稍后重试。",
+    app_server_exited: "官方 App Server 意外退出，请稍后重试。",
+    app_server_not_running: "官方 App Server 未能启动，请稍后重试。",
+    app_exit_not_stable: "ChatGPT 没有保持完全退出，已停止切换。",
+    app_did_not_reopen: "账号已切换，但 ChatGPT 未能自动重新打开，请手动打开。",
+    auth_copy_verification_failed: "切换后的账号身份校验失败，认证文件已回滚。",
+    lock_helper_timeout: "路由器互斥锁响应超时，请稍后重试。",
+    lock_helper_failed: "路由器互斥锁不可用，请重新启动账号路由器。",
   };
-  return messages[error?.message] || "操作失败；未输出认证或账号私密信息。";
+  return messages[error?.message] ||
+    `操作失败（${safeErrorCode(error)}）；未输出认证或账号私密信息。`;
 }
 
 function formatState(state) {
