@@ -101,6 +101,14 @@ static NSString *CARAccountSummaryText(NSDictionary *account) {
       : @"5h 额度未知";
 }
 
+static NSString *CARAccountAvailabilityText(NSDictionary *account) {
+  NSString *errorCode = [account[@"errorCode"] isKindOfClass:NSString.class]
+      ? account[@"errorCode"]
+      : nil;
+  if ([errorCode isEqual:@"reauthentication_required"]) return @"需重新登录";
+  return [account[@"loggedIn"] boolValue] ? CARAccountSummaryText(account) : @"未登录";
+}
+
 static NSString *CARStatusTitle(NSDictionary *account, NSDate *now) {
   if (!account) return @"⇄ --";
   NSDictionary *shortWindow = CARQuotaWindow(account, NO);
@@ -264,18 +272,22 @@ static BOOL CARAcquireSingleInstanceLock(void) {
       NSString *accountId = account[@"id"] ?: @"";
       NSString *label = account[@"label"] ?: accountId;
       BOOL loggedIn = [account[@"loggedIn"] boolValue];
+      NSString *errorCode = [account[@"errorCode"] isKindOfClass:NSString.class]
+          ? account[@"errorCode"]
+          : nil;
+      BOOL needsLogin = !loggedIn || [errorCode isEqual:@"reauthentication_required"];
       NSMutableArray<NSString *> *badges = [NSMutableArray array];
       if ([accountId isEqual:currentId]) [badges addObject:@"当前"];
       if ([account[@"reportAccount"] boolValue]) [badges addObject:@"日报"];
-      NSString *remainingText = loggedIn ? CARAccountSummaryText(account) : @"未登录";
+      NSString *remainingText = CARAccountAvailabilityText(account);
       NSString *badgeText = badges.count ? [NSString stringWithFormat:@" · %@", [badges componentsJoinedByString:@" · "]] : @"";
       NSString *title = [NSString stringWithFormat:@"%@  %@%@", label, remainingText, badgeText];
       NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:title
-                                                   action:(loggedIn ? @selector(switchAccount:) : @selector(loginAccount:))
+                                                   action:(needsLogin ? @selector(loginAccount:) : @selector(switchAccount:))
                                             keyEquivalent:@""];
       item.target = self;
       item.representedObject = accountId;
-      item.enabled = !self.taskRunning && (!loggedIn || ![accountId isEqual:currentId]);
+      item.enabled = !self.taskRunning && (needsLogin || ![accountId isEqual:currentId]);
       [menu addItem:item];
       if (loggedIn) {
         NSDate *now = NSDate.date;

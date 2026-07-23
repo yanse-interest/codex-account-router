@@ -3,9 +3,32 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { AppServerClient } from "../src/app-server-client.mjs";
+import { AppServerClient, probeErrorCode } from "../src/app-server-client.mjs";
 
 const codexBinary = "/Applications/ChatGPT.app/Contents/Resources/codex";
+
+test("quota probe errors expose only actionable safe categories", () => {
+  assert.equal(probeErrorCode({ rpcCategory: "unauthorized" }), "reauthentication_required");
+  assert.equal(probeErrorCode({ rpcCategory: "forbidden" }), "reauthentication_required");
+  assert.equal(probeErrorCode({ rpcCategory: "rate_limited" }), "quota_probe_rate_limited");
+  assert.equal(
+    probeErrorCode({ rpcCategory: "network" }),
+    "quota_probe_temporarily_unavailable",
+  );
+  assert.equal(
+    probeErrorCode({ message: "app_server_request_timeout" }),
+    "quota_probe_temporarily_unavailable",
+  );
+  assert.equal(probeErrorCode({ message: "operation_locked" }), "app_server_busy");
+  assert.equal(
+    probeErrorCode({
+      message: "app_server_request_failed",
+      rpcCode: -32603,
+      sensitiveDetail: "must-not-leak",
+    }),
+    "probe_failed",
+  );
+});
 
 test("current bundled app-server accepts initialize and account/read", async (t) => {
   try {

@@ -58,6 +58,14 @@ int main(void) {
     NSCAssert([blockingWeekly[@"resetsAt"] isEqual:@1893888000], @"weekly reset did not follow blocking bucket");
     NSCAssert([CARAccountSummaryText(multipleBuckets) isEqual:@"5h 7%"],
         @"account summary did not use five-hour quota");
+    NSDictionary *reauthAccount = @{
+      @"id": @"account-1",
+      @"label": @"账号 1",
+      @"loggedIn": @NO,
+      @"errorCode": @"reauthentication_required"
+    };
+    NSCAssert([CARAccountAvailabilityText(reauthAccount) isEqual:@"需重新登录"],
+        @"reauthentication state is not actionable");
     NSString *blockingStatus = CARStatusTitle(multipleBuckets,
         [NSDate dateWithTimeIntervalSince1970:1893450000]);
     NSCAssert([blockingStatus containsString:@"5h7%"], @"wrong multi-bucket five-hour title");

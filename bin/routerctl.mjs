@@ -83,6 +83,10 @@ function friendlyError(error) {
     identity_mismatch: "当前桌面与所选账号不是同一账号；未保存桌面映射。",
     duplicate_account_identity: "两个槽位登录成了同一个账号；请重新登录其中一个槽位。",
     probe_failed: "额度探测失败。",
+    reauthentication_required: "账号授权已失效，请重新登录。",
+    quota_probe_rate_limited: "额度读取请求过于频繁，请稍后重试。",
+    quota_probe_temporarily_unavailable: "额度服务暂时不可用，请稍后重试。",
+    app_server_busy: "官方 App Server 正忙，请稍后重试。",
     operation_locked: "另一个路由器操作正在执行，请稍后重试。",
     ambient_identity_not_unique: "无法证明桌面认证只匹配唯一槽位，已停止。",
     desktop_mapping_stale: "桌面映射已陈旧，ambient 认证与记录槽位不一致，已停止。",
@@ -119,7 +123,10 @@ function formatState(state) {
     const badges = [account.reportAccount ? "日报账号" : null, account.planType]
       .filter(Boolean)
       .join(" · ");
-    lines.push(`${account.label}: ${remaining}${badges ? ` (${badges})` : ""}`);
+    const error = account.errorCode ? friendlyError({ message: account.errorCode }) : null;
+    lines.push(
+      `${account.label}: ${remaining}${badges ? ` (${badges})` : ""}${error ? ` · ${error}` : ""}`,
+    );
   }
   lines.push(`桌面账号: ${state.desktop?.currentAccountId ?? "未确认"}`);
   lines.push(`路由状态: ${state.route?.action ?? "hold"} / ${state.route?.reasonCode ?? "unknown"}`);

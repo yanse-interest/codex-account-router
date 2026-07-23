@@ -21,6 +21,22 @@ function classifyRpcMessage(value) {
   return "internal";
 }
 
+export function probeErrorCode(error) {
+  if (error?.rpcCategory === "unauthorized" || error?.rpcCategory === "forbidden") {
+    return "reauthentication_required";
+  }
+  if (error?.rpcCategory === "rate_limited") return "quota_probe_rate_limited";
+  if (
+    error?.rpcCategory === "network" ||
+    error?.rpcCategory === "timeout" ||
+    error?.message === "app_server_request_timeout"
+  ) {
+    return "quota_probe_temporarily_unavailable";
+  }
+  if (error?.message === "operation_locked") return "app_server_busy";
+  return "probe_failed";
+}
+
 async function waitForExit(child, timeoutMs) {
   if (child.exitCode !== null || child.signalCode !== null) return true;
   return new Promise((resolve) => {
@@ -295,7 +311,7 @@ export async function probeAccount(config, account) {
       rateLimitPayload,
       errorCode: null,
     };
-  } catch {
+  } catch (error) {
     return {
       id: account.id,
       label: account.label,
@@ -304,7 +320,7 @@ export async function probeAccount(config, account) {
       planType: null,
       fetchedAt,
       rateLimitPayload: null,
-      errorCode: "probe_failed",
+      errorCode: probeErrorCode(error),
     };
   } finally {
     await client.close();
