@@ -109,6 +109,8 @@ function friendlyError(error) {
     auth_copy_verification_failed: "切换后的账号身份校验失败，认证文件已回滚。",
     lock_helper_timeout: "路由器互斥锁响应超时，请稍后重试。",
     lock_helper_failed: "路由器互斥锁不可用，请重新启动账号路由器。",
+    interactive_parent_exited: "账号路由器菜单已退出，登录已安全取消。",
+    interactive_login_cancelled: "登录已安全取消。",
   };
   return messages[error?.message] ||
     `操作失败（${safeErrorCode(error)}）；未输出认证或账号私密信息。`;
@@ -258,7 +260,10 @@ async function main() {
     const result = await withUserOperationLock(async () => {
       const { config: currentConfig } = await loadRuntime();
       const account = accountById(currentConfig, args[1]);
-      const login = await beginChatGPTLogin(currentConfig, account, { openBrowser });
+      const login = await beginChatGPTLogin(currentConfig, account, {
+        openBrowser,
+        env: process.env,
+      });
       return { accountId: account.id, loggedIn: login.success, planType: login.planType };
     });
     print(result, json);

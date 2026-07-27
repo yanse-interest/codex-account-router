@@ -3,7 +3,11 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { AppServerClient, probeErrorCode } from "../src/app-server-client.mjs";
+import {
+  AppServerClient,
+  beginChatGPTLogin,
+  probeErrorCode,
+} from "../src/app-server-client.mjs";
 
 const codexBinary = "/Applications/ChatGPT.app/Contents/Resources/codex";
 
@@ -123,6 +127,47 @@ test("a same-home App Server session waits for a transient holder", async (t) =>
   await first.close();
   await secondStarted;
   await second.close();
+});
+
+test("interactive login releases its App Server lock when the menu parent exits", async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "codex-router-login-parent-"));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const fake = path.join(root, "fake-app-server.sh");
+  await fs.writeFile(fake, [
+    "#!/bin/sh",
+    "while IFS= read -r line; do",
+    "  case \"$line\" in",
+    "    *'\"id\":1'*) printf '%s\\n' '{\"id\":1,\"result\":{}}' ;;",
+    "    *'\"id\":2'*) printf '%s\\n' '{\"id\":2,\"result\":{\"type\":\"chatgpt\",\"authUrl\":\"https://example.invalid/login\",\"loginId\":\"pending-login\"}}' ;;",
+    "  esac",
+    "done",
+  ].join("\n"), { mode: 0o700 });
+  await fs.chmod(fake, 0o700);
+  const home = path.join(root, "account-1");
+  await fs.mkdir(home, { mode: 0o700 });
+  const config = { codexBinary: fake };
+  const account = { home };
+
+  await assert.rejects(
+    beginChatGPTLogin(config, account, {
+      openBrowser: async () => {},
+      timeoutMs: 10_000,
+      env: { ...process.env, CAR_INTERACTIVE_PARENT_PID: "4242" },
+      parentProcessChecker: async () => false,
+      parentPollMs: 5,
+      clientOptions: { processGroupInspector: async () => false },
+    }),
+    /interactive_parent_exited/,
+  );
+
+  const after = new AppServerClient({
+    codexBinary: fake,
+    codexHome: home,
+    lockWaitMs: 0,
+    processGroupInspector: async () => false,
+  });
+  await after.start();
+  await after.close();
 });
 
 test("close terminates a detected residual process group before releasing the home lock", async (t) => {

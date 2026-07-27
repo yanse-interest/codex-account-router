@@ -327,8 +327,71 @@ export async function probeAccount(config, account) {
   }
 }
 
-export async function beginChatGPTLogin(config, account, { openBrowser, timeoutMs = 600_000 }) {
-  const client = new AppServerClient({ codexBinary: config.codexBinary, codexHome: account.home });
+function processIsRunning(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error?.code !== "ESRCH";
+  }
+}
+
+function watchInteractiveParent(
+  env,
+  cancel,
+  {
+    parentProcessChecker = processIsRunning,
+    parentPollMs = 250,
+  } = {},
+) {
+  const rawPid = env.CAR_INTERACTIVE_PARENT_PID;
+  if (!/^[1-9]\d*$/.test(rawPid ?? "")) return () => {};
+  const parentPid = Number.parseInt(rawPid, 10);
+  if (!Number.isSafeInteger(parentPid) || parentPid === process.pid) return () => {};
+  const check = async () => {
+    try {
+      if (!(await parentProcessChecker(parentPid))) cancel("interactive_parent_exited");
+    } catch {
+      // A failed liveness check is not proof that the parent exited.
+    }
+  };
+  const timer = setInterval(check, parentPollMs);
+  timer.unref();
+  void check();
+  return () => clearInterval(timer);
+}
+
+export async function beginChatGPTLogin(
+  config,
+  account,
+  {
+    openBrowser,
+    timeoutMs = 600_000,
+    env = process.env,
+    parentProcessChecker = processIsRunning,
+    parentPollMs = 250,
+    clientOptions = {},
+  },
+) {
+  const client = new AppServerClient({
+    codexBinary: config.codexBinary,
+    codexHome: account.home,
+    ...clientOptions,
+  });
+  let cancel;
+  const cancelled = new Promise((_, reject) => {
+    cancel = (reasonCode) => reject(new Error(reasonCode));
+  });
+  // Cancellation may arrive while App Server initialization is still pending.
+  // Keep that early rejection observed until the login completion race is installed.
+  void cancelled.catch(() => {});
+  const stopWatchingParent = watchInteractiveParent(env, cancel, {
+    parentProcessChecker,
+    parentPollMs,
+  });
+  const cancelForSignal = () => cancel("interactive_login_cancelled");
+  process.once("SIGINT", cancelForSignal);
+  process.once("SIGTERM", cancelForSignal);
   try {
     await client.start();
     const response = await client.request("account/login/start", {
@@ -346,12 +409,15 @@ export async function beginChatGPTLogin(config, account, { openBrowser, timeoutM
       timeoutMs,
     );
     await openBrowser(response.authUrl);
-    const result = await completion;
+    const result = await Promise.race([completion, cancelled]);
     if (!result.success) throw new Error("login_failed");
     const accountResult = await client.request("account/read", { refreshToken: false });
     if (accountResult?.account?.type !== "chatgpt") throw new Error("login_not_confirmed");
     return { success: true, planType: accountResult.account.planType ?? "unknown" };
   } finally {
+    stopWatchingParent();
+    process.off("SIGINT", cancelForSignal);
+    process.off("SIGTERM", cancelForSignal);
     await client.close();
   }
 }

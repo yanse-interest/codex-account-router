@@ -31,6 +31,7 @@ test("menu build is clean and passes strict deep signature verification", async 
   const menuSource = await fs.readFile(path.join(root, "menu", "CodexAccountRouterMenu.m"), "utf8");
   assert.match(menuSource, /taskRunning/);
   assert.match(menuSource, /refreshPending/);
+  assert.match(menuSource, /CAR_INTERACTIVE_PARENT_PID/);
   assert.match(menuSource, /isKindOfClass:NSNumber\.class/);
   assert.doesNotMatch(menuSource, /\/Users\//);
   assert.match(menuSource, /CAR_ROUTERCTL_PATH/);

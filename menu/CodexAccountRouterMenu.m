@@ -677,7 +677,11 @@ didReceiveNotificationResponse:(UNNotificationResponse *)response
     NSTask *task = [[NSTask alloc] init];
     task.executableURL = [NSURL fileURLWithPath:node];
     task.arguments = [@[routerctl] arrayByAddingObjectsFromArray:arguments];
-    task.environment = NSProcessInfo.processInfo.environment;
+    NSMutableDictionary<NSString *, NSString *> *environment =
+        [NSProcessInfo.processInfo.environment mutableCopy];
+    environment[@"CAR_INTERACTIVE_PARENT_PID"] =
+        [NSString stringWithFormat:@"%d", NSProcessInfo.processInfo.processIdentifier];
+    task.environment = environment;
     NSPipe *pipe = [NSPipe pipe];
     task.standardOutput = pipe;
     task.standardError = pipe;
