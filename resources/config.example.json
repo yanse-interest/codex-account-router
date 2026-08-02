@@ -1,6 +1,6 @@
 {
-  "version": 3,
-  "routerBuild": "0.7.0+20260716.update-continuity.1",
+  "version": 4,
+  "routerBuild": "0.7.4+20260802.automation-policy.1",
   "warningThresholdPercent": 2,
   "pollIntervalSeconds": 60,
   "staleAfterSeconds": 300,
@@ -37,7 +37,7 @@
     "sourceDirectory": "~/.codex/automations",
     "jobs": {
       "archive-chatgpt-daily-report": {
-        "model": "gpt-5.5",
+        "model": "gpt-5.6-terra",
         "reasoningEffort": "medium",
         "status": "ACTIVE",
         "rrule": "FREQ=DAILY;BYHOUR=7;BYMINUTE=5",
@@ -45,7 +45,7 @@
         "cwds": ["~/Documents/Codex Memory"]
       },
       "cognitive-observatory": {
-        "model": "gpt-5.5",
+        "model": "gpt-5.6-terra",
         "reasoningEffort": "medium",
         "status": "ACTIVE",
         "rrule": "FREQ=WEEKLY;BYDAY=FR;BYHOUR=22;BYMINUTE=0",
@@ -53,7 +53,7 @@
         "cwds": ["~/Documents/Codex Memory"]
       },
       "chatgpt": {
-        "model": "gpt-5.5",
+        "model": "gpt-5.6-sol",
         "reasoningEffort": "high",
         "status": "ACTIVE",
         "rrule": "FREQ=MONTHLY;BYMONTHDAY=1;BYHOUR=9;BYMINUTE=0",

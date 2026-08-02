@@ -12,17 +12,17 @@ import { defaultChatGPTApp, defaultCodexBinary, expandHome, runtimePaths } from 
 
 const FIXED_AUTOMATION_POLICIES = {
   "archive-chatgpt-daily-report": {
-    model: "gpt-5.5",
+    model: "gpt-5.6-terra",
     effort: "medium",
     rrule: "FREQ=DAILY;BYHOUR=7;BYMINUTE=5",
   },
   "cognitive-observatory": {
-    model: "gpt-5.5",
+    model: "gpt-5.6-terra",
     effort: "medium",
     rrule: "FREQ=WEEKLY;BYDAY=FR;BYHOUR=22;BYMINUTE=0",
   },
   chatgpt: {
-    model: "gpt-5.5",
+    model: "gpt-5.6-sol",
     effort: "high",
     rrule: "FREQ=MONTHLY;BYMONTHDAY=1;BYHOUR=9;BYMINUTE=0",
   },
@@ -127,9 +127,20 @@ function migrateConfig(input) {
     }
   }
   if (config.version === 2) {
-    config.version = CONFIG_VERSION;
+    config.version = 3;
     config.desktop ??= {};
     config.desktop.expectedTeamIdentifier = "2DC432GLL2";
+  }
+  if (config.version === 3) {
+    config.version = CONFIG_VERSION;
+    for (const [jobId, policy] of Object.entries(FIXED_AUTOMATION_POLICIES)) {
+      const job = config.automation?.jobs?.[jobId];
+      if (!isPlainObject(job)) continue;
+      // This is only the router's local audit mirror. It does not create,
+      // edit, or execute the corresponding Codex automation.
+      job.model = policy.model;
+      job.reasoningEffort = policy.effort;
+    }
   }
   if (config.routerBuild !== ROUTER_BUILD) {
     const previousRouterBuild = config.routerBuild;
