@@ -26,7 +26,14 @@ const FIXED_AUTOMATION_POLICIES = {
     effort: "high",
     rrule: "FREQ=MONTHLY;BYMONTHDAY=1;BYHOUR=9;BYMINUTE=0",
   },
+  codex: {
+    model: "gpt-5.6-terra",
+    effort: "medium",
+    rrule: "DTSTART;TZID=Asia/Shanghai:20260801T000100\nRRULE:FREQ=MONTHLY;BYMONTHDAY=1;BYHOUR=0;BYMINUTE=1",
+  },
 };
+
+const FIXED_AUTOMATION_ACCOUNT_ID = "account-1";
 
 function isPlainObject(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -64,6 +71,7 @@ function defaultJob(id, cwd) {
 export function defaultConfig() {
   const home = os.homedir();
   const memory = path.resolve(expandHome(process.env.CAR_MEMORY_ROOT || "~/Documents/Codex Memory"));
+  const workspaceRoot = path.resolve(expandHome(process.env.CAR_WORKSPACE_ROOT || "~/Documents/codex"));
   return {
     version: CONFIG_VERSION,
     routerBuild: ROUTER_BUILD,
@@ -99,12 +107,17 @@ export function defaultConfig() {
     automation: {
       mode: "existing_codex_automations_only",
       auditScope: "configured_codex_automations_directory_only",
+      executionAccountId: FIXED_AUTOMATION_ACCOUNT_ID,
+      reportSourceAccountId: FIXED_AUTOMATION_ACCOUNT_ID,
       reportSourceLabel: "固定 ChatGPT 日报账号（账号 1）",
+      manualAccountSwitchOnly: true,
+      workspaceRoot,
       sourceDirectory: path.join(home, ".codex", "automations"),
       jobs: {
         "archive-chatgpt-daily-report": defaultJob("archive-chatgpt-daily-report", memory),
         "cognitive-observatory": defaultJob("cognitive-observatory", memory),
         chatgpt: defaultJob("chatgpt", memory),
+        codex: defaultJob("codex", workspaceRoot),
       },
     },
   };
@@ -132,7 +145,7 @@ function migrateConfig(input) {
     config.desktop.expectedTeamIdentifier = "2DC432GLL2";
   }
   if (config.version === 3) {
-    config.version = CONFIG_VERSION;
+    config.version = 4;
     for (const [jobId, policy] of Object.entries(FIXED_AUTOMATION_POLICIES)) {
       const job = config.automation?.jobs?.[jobId];
       if (!isPlainObject(job)) continue;
@@ -140,6 +153,29 @@ function migrateConfig(input) {
       // edit, or execute the corresponding Codex automation.
       job.model = policy.model;
       job.reasoningEffort = policy.effort;
+    }
+  }
+  if (config.version === 4) {
+    config.version = 5;
+    config.automation ??= {};
+    // v4 described normal automation execution as the current higher-quota
+    // account. v5 deliberately makes account-1 the only automatic target.
+    config.automation.executionAccountId = FIXED_AUTOMATION_ACCOUNT_ID;
+    config.automation.reportSourceAccountId = FIXED_AUTOMATION_ACCOUNT_ID;
+    config.automation.manualAccountSwitchOnly = true;
+    delete config.automation.executionAccountPolicy;
+    for (const account of config.accounts ?? []) {
+      if (account?.id === "account-1") account.reportAccount = true;
+      if (account?.id === "account-2") account.reportAccount = false;
+    }
+  }
+  if (config.version === 5) {
+    config.version = CONFIG_VERSION;
+    config.automation ??= {};
+    config.automation.workspaceRoot ??= path.resolve(expandHome(process.env.CAR_WORKSPACE_ROOT || "~/Documents/codex"));
+    config.automation.jobs ??= {};
+    if (!isPlainObject(config.automation.jobs.codex)) {
+      config.automation.jobs.codex = defaultJob("codex", config.automation.workspaceRoot);
     }
   }
   if (config.routerBuild !== ROUTER_BUILD) {
@@ -181,12 +217,15 @@ export function validateConfig(config) {
   requireString(config.desktop.bundleIdentifier, "desktop.bundleIdentifier");
   requireString(config.desktop.expectedTeamIdentifier, "desktop.expectedTeamIdentifier");
   requireBoolean(config.desktop.autoSwitchWhenSafe, "desktop.autoSwitchWhenSafe");
+  if (config.desktop.autoSwitchWhenSafe) {
+    throw new Error("当前策略禁止自动切换账号。");
+  }
   requireString(config.desktop.approvedAppVersion, "desktop.approvedAppVersion", { nullable: true });
   requireString(config.desktop.approvedCodexVersion, "desktop.approvedCodexVersion", { nullable: true });
   requireString(config.desktop.approvedRouterBuild, "desktop.approvedRouterBuild", { nullable: true });
 
   if (!Array.isArray(config.accounts) || config.accounts.length !== 2) {
-    throw new Error("当前版本必须配置两个对等账号。");
+    throw new Error("当前版本必须配置账号 1 和仅人工切换的账号 2。");
   }
   const ids = new Set();
   const homes = new Set();
@@ -205,6 +244,12 @@ export function validateConfig(config) {
     if (account.reportAccount) reportCount += 1;
   }
   if (reportCount !== 1) throw new Error("必须且只能指定一个 reportAccount。");
+  if (!ids.has(FIXED_AUTOMATION_ACCOUNT_ID) || !ids.has("account-2")) {
+    throw new Error("当前版本必须配置 account-1 和 account-2。");
+  }
+  if (!config.accounts.find((account) => account.id === FIXED_AUTOMATION_ACCOUNT_ID)?.reportAccount) {
+    throw new Error("account-1 必须是唯一的 ChatGPT 日报来源账号。");
+  }
 
   config.ambientCodexHome = path.resolve(expandHome(config.ambientCodexHome));
   config.codexBinary = path.resolve(expandHome(config.codexBinary));
@@ -219,6 +264,20 @@ export function validateConfig(config) {
     throw new Error("automation.auditScope 必须明确限制为配置的 Codex automations 目录。");
   }
   requireString(config.automation.reportSourceLabel, "automation.reportSourceLabel");
+  requireString(config.automation.executionAccountId, "automation.executionAccountId");
+  requireString(config.automation.reportSourceAccountId, "automation.reportSourceAccountId");
+  requireBoolean(config.automation.manualAccountSwitchOnly, "automation.manualAccountSwitchOnly");
+  requireString(config.automation.workspaceRoot, "automation.workspaceRoot");
+  if (config.automation.executionAccountId !== FIXED_AUTOMATION_ACCOUNT_ID) {
+    throw new Error("所有正常自动化必须固定使用 account-1 执行。");
+  }
+  if (config.automation.reportSourceAccountId !== FIXED_AUTOMATION_ACCOUNT_ID) {
+    throw new Error("ChatGPT 日报来源必须固定为 account-1。");
+  }
+  if (!config.automation.manualAccountSwitchOnly) {
+    throw new Error("account-2 只能由用户显式人工切换。");
+  }
+  config.automation.workspaceRoot = path.resolve(expandHome(config.automation.workspaceRoot));
   requireString(config.automation.sourceDirectory, "automation.sourceDirectory");
   config.automation.sourceDirectory = path.resolve(expandHome(config.automation.sourceDirectory));
   if (!isPlainObject(config.automation.jobs)) throw new Error("automation.jobs 必须是对象。");
@@ -241,6 +300,9 @@ export function validateConfig(config) {
     }
     requireString(job.cwds[0], `automation.jobs.${jobId}.cwds[0]`);
     job.cwds = [path.resolve(expandHome(job.cwds[0]))];
+    if (jobId === "codex" && job.cwds[0] !== config.automation.workspaceRoot) {
+      throw new Error("自动化 codex 必须使用唯一的 workspaceRoot cwd。");
+    }
   }
   return config;
 }

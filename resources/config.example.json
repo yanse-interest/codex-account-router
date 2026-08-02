@@ -1,6 +1,6 @@
 {
-  "version": 4,
-  "routerBuild": "0.7.4+20260802.automation-policy.1",
+  "version": 6,
+  "routerBuild": "0.7.6+20260802.fixed-account-1-all-automations.1",
   "warningThresholdPercent": 2,
   "pollIntervalSeconds": 60,
   "staleAfterSeconds": 300,
@@ -33,7 +33,11 @@
   "automation": {
     "mode": "existing_codex_automations_only",
     "auditScope": "configured_codex_automations_directory_only",
+    "executionAccountId": "account-1",
+    "reportSourceAccountId": "account-1",
     "reportSourceLabel": "固定 ChatGPT 日报账号（账号 1）",
+    "manualAccountSwitchOnly": true,
+    "workspaceRoot": "~/Documents/codex",
     "sourceDirectory": "~/.codex/automations",
     "jobs": {
       "archive-chatgpt-daily-report": {
@@ -59,6 +63,14 @@
         "rrule": "FREQ=MONTHLY;BYMONTHDAY=1;BYHOUR=9;BYMINUTE=0",
         "executionEnvironment": "local",
         "cwds": ["~/Documents/Codex Memory"]
+      },
+      "codex": {
+        "model": "gpt-5.6-terra",
+        "reasoningEffort": "medium",
+        "status": "ACTIVE",
+        "rrule": "DTSTART;TZID=Asia/Shanghai:20260801T000100\nRRULE:FREQ=MONTHLY;BYMONTHDAY=1;BYHOUR=0;BYMINUTE=1",
+        "executionEnvironment": "local",
+        "cwds": ["~/Documents/codex"]
       }
     }
   }

@@ -12,9 +12,9 @@
 - **快用完时提醒：**当前账号从 2% 以上降到 2% 或以下时，macOS 会主动告诉你哪个账号不足、哪个账号可以接力。
 - **你决定要不要换：**忽略、稍后或取消都不会切换；只有确认“安全切换”才会执行。
 - **切换后自动回来：**正常退出 ChatGPT，安全更换账号，再自动重新打开；不会强杀 ChatGPT。
-- **可选自动接力：**只有你主动开启后，才会在 ChatGPT 已关闭且所有安全检查通过时自动选择额度更充足的账号。
+- **自动化固定账号：**所有正常 Codex automation 固定由账号 1 执行；账号 2 只能由用户显式人工切换，不能作为自动接力或回退。
 
-两个账号在额度路由中地位相同；指定“报告账号”只用于固定报告来源，不代表主账号。当前源码版本为 `0.7.4`，公开仓库不包含真实账号、认证内容、额度记录或个人运行日志。
+账号 1 同时是固定 ChatGPT 日报来源；执行账号或人工切换状态绝不改变日报来源。当前源码版本为 `0.7.6`，公开仓库不包含真实账号、认证内容、额度记录或个人运行日志。
 
 ## 安全模型
 
@@ -106,7 +106,9 @@ routerctl compatibility renew --quit-app --reopen
 
 `routerctl automation audit --json` 只审计配置的 Codex automations 目录直接子目录中的 `automation.toml`。它不保证系统全局 scheduler 唯一，也不会创建、触发、暂停或迁移任务。
 
-示例配置包含日报、周报与月报的固定策略，使用前应按自己的 automation 名称、cwd 和来源边界进行本地配置。固定报告来源策略必须 fail closed，不得因执行账号变化而切换内容来源账号。
+示例配置包含日报、周报、月度校准和 `codex` 月度线程归档；后者固定 `gpt-5.6-terra medium`、local，并使用可配置的 `workspaceRoot`（默认 `~/Documents/codex`）及 `2026-08-01 00:01 Asia/Shanghai` 月度规则。所有正常 automation 的 `executionAccountId` 和 ChatGPT 日报的 `reportSourceAccountId` 都固定为 `account-1`，并要求 `desktop.autoSwitchWhenSafe=false`。审计要求目录中的每个任务提示包含 `CODEX_ACCOUNT_ROUTER_EXECUTION_POLICY`（账号 1、无自动切换、无回退、仅显式人工切换）；日报还必须包含 `CODEX_ACCOUNT_ROUTER_SOURCE_POLICY`（账号 1 的固定来源）。人工切换账号 2 仍可用，但这不构成自动化执行或来源切换。
+
+从 v0.7.4 迁移时，旧的 `current_higher_quota_codex_account` 审计镜像会自动改为账号 1 固定策略；不会切换、登录、绑定或修改任何真实 automation。
 
 ## 隐私
 
