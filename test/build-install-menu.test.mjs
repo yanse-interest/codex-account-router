@@ -57,7 +57,8 @@ test("menu build is clean and passes strict deep signature verification", async 
   assert.match(installSource, /com\.shiba\.codex-account-router/);
   assert.match(installSource, /rollback-packages\/legacy-launchagents/);
   assert.match(installSource, /LEGACY_BOOTED_OUT/);
-  assert.match(installSource, /NEW_AGENT_LOADED/);
+  assert.match(installSource, /NEW_AGENT_READY/);
+  assert.doesNotMatch(installSource, /launchctl bootstrap [^\n]*PLIST_DEST/);
 });
 
 test("authoritative package, lockfile and app metadata use one release version", async () => {

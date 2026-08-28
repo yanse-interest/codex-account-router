@@ -21,7 +21,7 @@ BACKUP_EXISTS=0
 DEST_INSTALLED=0
 INSTALL_COMMITTED=0
 LEGACY_BOOTED_OUT=0
-NEW_AGENT_LOADED=0
+NEW_AGENT_READY=0
 
 cleanup() {
   rm -rf "$APP_STAGE"
@@ -33,7 +33,7 @@ cleanup() {
     mv "$APP_BACKUP" "$APP_DEST"
     BACKUP_EXISTS=0
   fi
-  if [ "$LEGACY_BOOTED_OUT" -eq 1 ] && [ "$NEW_AGENT_LOADED" -ne 1 ] && [ -e "$LEGACY_PLIST" ]; then
+  if [ "$LEGACY_BOOTED_OUT" -eq 1 ] && [ "$NEW_AGENT_READY" -ne 1 ] && [ -e "$LEGACY_PLIST" ]; then
     launchctl bootstrap "gui/$(id -u)" "$LEGACY_PLIST" 2>/dev/null || true
   fi
 }
@@ -97,19 +97,10 @@ fi
 INSTALL_COMMITTED=1
 
 if [ "$ACTIVATE" != "1" ]; then
-  LOADED=0
-  for ATTEMPT in 1 2 3 4 5; do
-    if launchctl bootstrap "gui/$(id -u)" "$PLIST_DEST" 2>/dev/null; then
-      LOADED=1
-      break
-    fi
-    sleep 1
-  done
-  if [ "$LOADED" -ne 1 ]; then
-    printf '%s\n' "LaunchAgent 加载失败；新 build 已安装，但自动切换已强制关闭。" >&2
-    exit 1
-  fi
-  NEW_AGENT_LOADED=1
+  # The production LaunchAgent is intentionally disabled. Installing its plist
+  # is sufficient; bootstrapping a disabled job would falsely fail a successful
+  # menu-only installation.
+  NEW_AGENT_READY=1
   if [ -e "$LEGACY_PLIST" ]; then
     LEGACY_ARCHIVE_DIR="$RUNTIME/rollback-packages/legacy-launchagents"
     mkdir -p "$LEGACY_ARCHIVE_DIR"
