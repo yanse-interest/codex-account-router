@@ -4,6 +4,7 @@ import { parse as parseToml } from "smol-toml";
 
 const SOURCE_POLICY_PREFIX = "CODEX_ACCOUNT_ROUTER_SOURCE_POLICY=";
 const EXECUTION_POLICY_PREFIX = "CODEX_ACCOUNT_ROUTER_EXECUTION_POLICY=";
+const NEGATED_GUARDRAIL = /(?:不得|不要|禁止|不可|不能|不应|不允许|不授权|勿|并非|不是|never|must\s+not|do\s+not|don't|shall\s+not|not\s+authorized)/i;
 
 function stringValue(value) {
   return typeof value === "string" ? value : null;
@@ -37,15 +38,24 @@ async function readAutomationFile(file, directoryName) {
 }
 
 function semanticKinds(automation) {
-  const text = `${automation.id ?? ""}\n${automation.name ?? ""}\n${automation.prompt ?? ""}`.toLowerCase();
+  const affirmativePromptClauses = (automation.prompt ?? "")
+    .split(/(?:\r?\n|[。；;!?]+)/u)
+    .filter((clause) => !NEGATED_GUARDRAIL.test(clause))
+    .map((clause) => clause
+      .replace(/`[^`]*`/g, "")
+      .replace(/\$chatgpt-daily-report\b/gi, ""));
+  const semanticClauses = [automation.id ?? "", automation.name ?? "", ...affirmativePromptClauses]
+    .map((clause) => clause.toLowerCase());
+  const identityText = `${automation.id ?? ""}\n${automation.name ?? ""}`;
+  const affirmativePrompt = affirmativePromptClauses.join("\n");
+  const text = `${identityText}\n${affirmativePrompt}`.toLowerCase();
   const kinds = new Set();
-  const dailyNegated = /(?:do not|don't|must not|不得|不要|禁止).{0,30}(?:archive|归档|沉淀).{0,30}(?:chatgpt).{0,20}(?:日报|daily[ -]?report)/.test(text);
   if (
     automation.rrule?.startsWith("FREQ=DAILY") &&
-    !dailyNegated &&
-    /chatgpt/.test(text) &&
-    /(日报|daily[ -]?report|chatgpt-daily-report)/.test(text) &&
-    /(归档|archive|deposit|沉淀)/.test(text)
+    semanticClauses.some((clause) =>
+      /chatgpt/.test(clause) &&
+      /(日报|daily[ -]?report|chatgpt-daily-report)/.test(clause) &&
+      /(归档|archive|deposit|沉淀)/.test(clause))
   ) kinds.add("archive-chatgpt-daily-report");
   if (
     automation.rrule?.startsWith("FREQ=WEEKLY") &&
@@ -58,7 +68,13 @@ function semanticKinds(automation) {
     /(校准|calibration)/.test(text) &&
     /(chatgpt|cognitive|认知)/.test(text)
   ) kinds.add("chatgpt");
-  if (["archive-chatgpt-daily-report", "cognitive-observatory", "chatgpt", "codex"].includes(automation.id)) {
+  if ([
+    "archive-chatgpt-daily-report",
+    "archive-codex-daily-report",
+    "cognitive-observatory",
+    "chatgpt",
+    "codex",
+  ].includes(automation.id)) {
     kinds.add(automation.id);
   }
   return kinds;
@@ -85,10 +101,23 @@ function hasAffirmativeContradiction(prose, patterns) {
   // is evidence of a fail-closed boundary, not permission to switch.  Evaluate
   // each sentence/clause independently so an earlier "must stop" cannot make
   // a later "不得切换" look affirmative.
-  const negatedGuardrail = /(?:不得|不要|禁止|不可|不能|不应|勿|并非|不是|never|must\s+not|do\s+not|don't|shall\s+not)/i;
   return prose
     .split(/(?:\r?\n|[。；;!?]+)/u)
-    .some((clause) => !negatedGuardrail.test(clause) && patterns.some((pattern) => pattern.test(clause)));
+    .some((clause) => !NEGATED_GUARDRAIL.test(clause) && patterns.some((pattern) => pattern.test(clause)));
+}
+
+function hasExactPolicyKeys(policy, expectedKeys) {
+  return policy !== null &&
+    typeof policy === "object" &&
+    !Array.isArray(policy) &&
+    JSON.stringify(Object.keys(policy).sort()) === JSON.stringify([...expectedKeys].sort());
+}
+
+function proseWithoutPolicyMarkers(prompt) {
+  return prompt
+    .split(/\r?\n/)
+    .filter((line) => !line.trim().startsWith("CODEX_ACCOUNT_ROUTER_"))
+    .join("\n");
 }
 
 function parseSourcePolicy(prompt, expectedAccountId, expectedLabel) {
@@ -104,7 +133,7 @@ function parseSourcePolicy(prompt, expectedAccountId, expectedLabel) {
     policy.allowOtherAccountIngest === false;
   if (!exact) return { ok: false, reasonCode: "source_policy_marker_mismatch" };
 
-  const prose = prompt.replace(marker.policyLine, "");
+  const prose = proseWithoutPolicyMarkers(prompt);
   const contradictory = hasAffirmativeContradiction(prose, [
     /(?:允许|可以|应当|必须|请).{0,40}(?:切换|回退|摄取|读取).{0,40}(?:另一个|其他|备用).{0,20}(?:chatgpt\s*)?账号/i,
     /(?:may|can|must|should|allow).{0,50}(?:switch|fall\s*back|fallback|ingest|read).{0,50}(?:other|another|secondary|backup).{0,20}(?:chatgpt\s*)?account/i,
@@ -115,28 +144,59 @@ function parseSourcePolicy(prompt, expectedAccountId, expectedLabel) {
     : { ok: true, reasonCode: "fixed_source_policy_valid" };
 }
 
-function parseExecutionPolicy(prompt, expectedAccountId) {
+function parseExecutionPolicy(prompt, expected) {
   const marker = parsePolicyMarker(prompt, EXECUTION_POLICY_PREFIX, "execution_policy");
   if (!marker.ok) return marker;
   const { policy } = marker;
-  const exact =
+  const legacyV1 =
     policy?.version === 1 &&
-    policy.fixedExecutionAccountId === expectedAccountId &&
+    hasExactPolicyKeys(policy, [
+      "version",
+      "fixedExecutionAccountId",
+      "allowAutomaticSwitch",
+      "allowFallback",
+      "manualSwitching",
+    ]) &&
+    expected.allowedExecutionAccountIds.includes(policy.fixedExecutionAccountId) &&
     policy.allowAutomaticSwitch === false &&
     policy.allowFallback === false &&
     policy.manualSwitching === "explicit_user_only";
+  const currentV2 =
+    policy?.version === 2 &&
+    hasExactPolicyKeys(policy, [
+      "version",
+      "allowedExecutionAccountIds",
+      "requireCurrentAccountLoggedIn",
+      "allowAutomaticSwitch",
+      "allowFallback",
+      "manualSwitching",
+    ]) &&
+    JSON.stringify(policy.allowedExecutionAccountIds) ===
+      JSON.stringify(expected.allowedExecutionAccountIds) &&
+    policy.requireCurrentAccountLoggedIn === expected.requireCurrentAccountLoggedIn &&
+    policy.allowAutomaticSwitch === false &&
+    policy.allowFallback === false &&
+    policy.manualSwitching === "explicit_user_only";
+  const exact = legacyV1 || currentV2;
   if (!exact) return { ok: false, reasonCode: "execution_policy_marker_mismatch" };
 
   // An explicit manual-switch statement is allowed: it describes a separate
   // user action, not an automation source/execution fallback.
-  const prose = prompt.replace(marker.policyLine, "");
+  const prose = proseWithoutPolicyMarkers(prompt);
   const contradictory = hasAffirmativeContradiction(prose, [
-    /(?:自动|自动化|automatically).{0,40}(?:切换|switch).{0,40}(?:account[- ]?2|账号\s*2|secondary|backup)/i,
-    /(?:回退|fallback|fall\s*back).{0,50}(?:account[- ]?2|账号\s*2|secondary|backup)/i,
+    /(?:自动|自动化|automatically|automation).{0,50}(?:切(?:换|号)|switch|登录|log\s*in|绑定|bind|回退|fallback|fall\s*back|修复认证|repair\s+authentication)/i,
+    /(?:本任务|自动化|this\s+task|automation).{0,50}(?:可以|允许|应当|必须|may|can|must|should).{0,50}(?:切(?:换|号)|switch|登录|log\s*in|绑定|bind|回退|fallback|fall\s*back|修复认证|repair\s+authentication)/i,
+    /(?:回退|fallback|fall\s*back).{0,50}(?:account|账号|另一个|其他|备用|secondary|backup)/i,
   ]);
   return contradictory
     ? { ok: false, reasonCode: "contradictory_execution_instruction" }
-    : { ok: true, reasonCode: "fixed_execution_policy_valid" };
+    : {
+        ok: true,
+        reasonCode: currentV2
+          ? "allowed_current_execution_policy_valid"
+          : "legacy_fixed_execution_policy_valid",
+        markerVersion: policy.version,
+      };
 }
 
 export async function auditExistingAutomations(config) {
@@ -153,6 +213,10 @@ export async function auditExistingAutomations(config) {
   }
 
   const checks = [];
+  const expectedExecutionPolicy = {
+    allowedExecutionAccountIds: config.automation.allowedExecutionAccountIds,
+    requireCurrentAccountLoggedIn: config.automation.requireCurrentAccountLoggedIn,
+  };
   const parseFailures = automations.filter((automation) => automation.parseError);
   checks.push({
     id: "all_automation_toml_parseable",
@@ -165,12 +229,13 @@ export async function auditExistingAutomations(config) {
     .map((automation) => ({
       directoryName: automation.directoryName,
       id: automation.id,
-      ...parseExecutionPolicy(automation.prompt, config.automation.executionAccountId),
+      ...parseExecutionPolicy(automation.prompt, expectedExecutionPolicy),
     }));
   checks.push({
     id: "all_configured_automations_fixed_execution_account",
     ok: configuredExecutionPolicies.every((policy) => policy.ok),
-    accountId: config.automation.executionAccountId,
+    allowedAccountIds: config.automation.allowedExecutionAccountIds,
+    requireCurrentAccountLoggedIn: config.automation.requireCurrentAccountLoggedIn,
     count: configuredExecutionPolicies.length,
     reasonCodes: configuredExecutionPolicies
       .filter((policy) => !policy.ok)
@@ -204,12 +269,13 @@ export async function auditExistingAutomations(config) {
 
   const executionPolicies = Object.entries(config.automation.jobs).map(([jobId]) => {
     const canonical = automations.find((automation) => automation.id === jobId);
-    return { jobId, ...parseExecutionPolicy(canonical?.prompt, config.automation.executionAccountId) };
+    return { jobId, ...parseExecutionPolicy(canonical?.prompt, expectedExecutionPolicy) };
   });
   checks.push({
     id: "all_jobs_fixed_execution_account",
     ok: executionPolicies.every((policy) => policy.ok),
-    accountId: config.automation.executionAccountId,
+    allowedAccountIds: config.automation.allowedExecutionAccountIds,
+    requireCurrentAccountLoggedIn: config.automation.requireCurrentAccountLoggedIn,
     autoSwitch: "off",
     manualSwitching: "explicit_user_only",
     reasonCodes: executionPolicies.filter((policy) => !policy.ok).map((policy) => `${policy.jobId}:${policy.reasonCode}`),
@@ -240,10 +306,12 @@ export async function auditExistingAutomations(config) {
       directory: config.automation.sourceDirectory,
       guarantee: "Only automation.toml files directly under the configured Codex automations directory are audited; this is not a system-global scheduler uniqueness guarantee.",
     },
-    executionAccountPolicy: `fixed_${config.automation.executionAccountId}_normal_automations`,
+    executionAccountPolicy: "current_logged_in_allowed_account",
+    allowedExecutionAccountIds: config.automation.allowedExecutionAccountIds,
+    requireCurrentAccountLoggedIn: config.automation.requireCurrentAccountLoggedIn,
     reportSourcePolicy: `fixed_${config.automation.reportSourceAccountId}_chatgpt_report_source`,
     autoSwitchPolicy: "off",
-    account2Policy: "manual_explicit_switch_only",
+    account2Policy: "allowed_only_when_already_current_and_logged_in",
     checks,
   };
 }

@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { defaultConfig, initializeRuntime, loadRuntime, validateConfig } from "../src/config.mjs";
 
-test("default config fixes normal automations and report source to account-1", () => {
+test("default config allows only the current logged-in account while fixing report source to account-1", () => {
   const config = validateConfig(defaultConfig());
   assert.equal(config.accounts.length, 2);
   assert.equal(config.accounts.filter((item) => item.reportAccount).length, 1);
@@ -13,7 +13,9 @@ test("default config fixes normal automations and report source to account-1", (
   assert.equal(config.pollIntervalSeconds, 600);
   assert.equal(config.staleAfterSeconds, 900);
   assert.equal(config.desktop.autoSwitchWhenSafe, false);
-  assert.equal(config.automation.executionAccountId, "account-1");
+  assert.deepEqual(config.automation.allowedExecutionAccountIds, ["account-1", "account-2"]);
+  assert.equal(config.automation.requireCurrentAccountLoggedIn, true);
+  assert.equal(config.automation.executionAccountId, undefined);
   assert.equal(config.automation.reportSourceAccountId, "account-1");
   assert.equal(config.automation.manualAccountSwitchOnly, true);
   assert.equal(config.automation.workspaceRoot, path.resolve(os.homedir(), "Documents/codex"));
@@ -34,6 +36,10 @@ test("existing Codex automations retain fixed model policy", () => {
   assert.equal(defaultConfig().automation.mode, "existing_codex_automations_only");
   assert.deepEqual(
     [jobs["archive-chatgpt-daily-report"].model, jobs["archive-chatgpt-daily-report"].reasoningEffort],
+    ["gpt-5.6-terra", "medium"],
+  );
+  assert.deepEqual(
+    [jobs["archive-codex-daily-report"].model, jobs["archive-codex-daily-report"].reasoningEffort],
     ["gpt-5.6-terra", "medium"],
   );
   assert.deepEqual(
@@ -60,6 +66,7 @@ test("config migration updates only the local automation audit policy mirror", a
   config.automation.jobs["archive-chatgpt-daily-report"].model = "gpt-5.5";
   config.automation.jobs["cognitive-observatory"].model = "gpt-5.5";
   config.automation.jobs.chatgpt.model = "gpt-5.5";
+  delete config.automation.jobs["archive-codex-daily-report"];
   delete config.automation.jobs.codex;
   delete config.automation.workspaceRoot;
   const projectConfig = path.join(root, "project-config.json");
@@ -72,6 +79,7 @@ test("config migration updates only the local automation audit policy mirror", a
     Object.fromEntries(Object.entries(migrated.automation.jobs).map(([id, job]) => [id, job.model])),
     {
       "archive-chatgpt-daily-report": "gpt-5.6-terra",
+      "archive-codex-daily-report": "gpt-5.6-terra",
       "cognitive-observatory": "gpt-5.6-terra",
       chatgpt: "gpt-5.6-sol",
       codex: "gpt-5.6-terra",
@@ -91,6 +99,9 @@ test("config rejects truthy strings and invalid nested ranges", () => {
     (config) => { config.automation.jobs.chatgpt.cwds = "not-an-array"; },
     (config) => { config.automation.jobs.chatgpt.executionEnvironment = "cloud"; },
     (config) => { config.automation.jobs.codex.cwds = ["~/Documents/Codex Memory"]; },
+    (config) => { config.automation.allowedExecutionAccountIds = ["account-1"]; },
+    (config) => { config.automation.allowedExecutionAccountIds = ["account-1", "account-2", "account-3"]; },
+    (config) => { config.automation.requireCurrentAccountLoggedIn = false; },
   ]) {
     const config = defaultConfig();
     mutate(config);
@@ -98,7 +109,7 @@ test("config rejects truthy strings and invalid nested ranges", () => {
   }
 });
 
-test("config migration replaces the legacy higher-quota automation policy with fixed account-1", async (t) => {
+test("config migration replaces the legacy higher-quota policy with current logged-in allowlist", async (t) => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "codex-router-fixed-account-migration-"));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
   const runtime = path.join(root, "runtime");
@@ -110,6 +121,7 @@ test("config migration replaces the legacy higher-quota automation policy with f
   delete config.automation.reportSourceAccountId;
   delete config.automation.manualAccountSwitchOnly;
   delete config.automation.workspaceRoot;
+  delete config.automation.jobs["archive-codex-daily-report"];
   delete config.automation.jobs.codex;
   config.accounts[0].reportAccount = false;
   config.accounts[1].reportAccount = true;
@@ -122,12 +134,56 @@ test("config migration replaces the legacy higher-quota automation policy with f
   const env = { ...process.env, CAR_RUNTIME_DIR: runtime };
   await initializeRuntime({ env, projectConfig });
   const migrated = (await loadRuntime(env)).config;
-  assert.equal(migrated.version, 6);
-  assert.equal(migrated.automation.executionAccountId, "account-1");
+  assert.equal(migrated.version, 7);
+  assert.deepEqual(migrated.automation.allowedExecutionAccountIds, ["account-1", "account-2"]);
+  assert.equal(migrated.automation.requireCurrentAccountLoggedIn, true);
+  assert.equal(migrated.automation.executionAccountId, undefined);
   assert.equal(migrated.automation.reportSourceAccountId, "account-1");
   assert.equal(migrated.automation.manualAccountSwitchOnly, true);
   assert.equal(migrated.automation.executionAccountPolicy, undefined);
   assert.equal(migrated.accounts[0].reportAccount, true);
   assert.equal(migrated.accounts[1].reportAccount, false);
   assert.deepEqual([migrated.automation.jobs.codex.model, migrated.automation.jobs.codex.reasoningEffort], ["gpt-5.6-terra", "medium"]);
+  assert.deepEqual(
+    [
+      migrated.automation.jobs["archive-codex-daily-report"].model,
+      migrated.automation.jobs["archive-codex-daily-report"].reasoningEffort,
+    ],
+    ["gpt-5.6-terra", "medium"],
+  );
+});
+
+test("same-build v6 policy migration preserves approval and compatibility smoke", async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "codex-router-same-build-policy-migration-"));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const runtime = path.join(root, "runtime");
+  const config = defaultConfig();
+  config.version = 6;
+  config.automation.executionAccountId = "account-1";
+  delete config.automation.allowedExecutionAccountIds;
+  delete config.automation.requireCurrentAccountLoggedIn;
+  delete config.automation.jobs["archive-codex-daily-report"];
+  config.desktop.approvedAppVersion = "current-app";
+  config.desktop.approvedCodexVersion = "current-codex";
+  config.desktop.approvedRouterBuild = config.routerBuild;
+  config.ambientCodexHome = path.join(root, "ambient");
+  config.accounts[0].home = path.join(root, "account-1");
+  config.accounts[1].home = path.join(root, "account-2");
+  const projectConfig = path.join(root, "project-config.json");
+  await fs.mkdir(runtime, { recursive: true });
+  await fs.writeFile(projectConfig, JSON.stringify(config));
+  const smoke = { version: 1, routerBuild: config.routerBuild, directions: { preserved: true } };
+  await fs.writeFile(path.join(runtime, "compatibility-smoke.json"), JSON.stringify(smoke));
+
+  const env = { ...process.env, CAR_RUNTIME_DIR: runtime };
+  await initializeRuntime({ env, projectConfig });
+  const migrated = (await loadRuntime(env)).config;
+  assert.equal(migrated.version, 7);
+  assert.equal(migrated.desktop.approvedAppVersion, "current-app");
+  assert.equal(migrated.desktop.approvedCodexVersion, "current-codex");
+  assert.equal(migrated.desktop.approvedRouterBuild, config.routerBuild);
+  assert.deepEqual(
+    JSON.parse(await fs.readFile(path.join(runtime, "compatibility-smoke.json"), "utf8")),
+    smoke,
+  );
 });

@@ -16,6 +16,11 @@ const FIXED_AUTOMATION_POLICIES = {
     effort: "medium",
     rrule: "FREQ=DAILY;BYHOUR=7;BYMINUTE=5",
   },
+  "archive-codex-daily-report": {
+    model: "gpt-5.6-terra",
+    effort: "medium",
+    rrule: "FREQ=DAILY;BYHOUR=7;BYMINUTE=5",
+  },
   "cognitive-observatory": {
     model: "gpt-5.6-terra",
     effort: "medium",
@@ -33,7 +38,8 @@ const FIXED_AUTOMATION_POLICIES = {
   },
 };
 
-const FIXED_AUTOMATION_ACCOUNT_ID = "account-1";
+const FIXED_REPORT_SOURCE_ACCOUNT_ID = "account-1";
+const ALLOWED_AUTOMATION_ACCOUNT_IDS = Object.freeze(["account-1", "account-2"]);
 
 function isPlainObject(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -109,14 +115,16 @@ export function defaultConfig() {
     automation: {
       mode: "existing_codex_automations_only",
       auditScope: "configured_codex_automations_directory_only",
-      executionAccountId: FIXED_AUTOMATION_ACCOUNT_ID,
-      reportSourceAccountId: FIXED_AUTOMATION_ACCOUNT_ID,
+      allowedExecutionAccountIds: [...ALLOWED_AUTOMATION_ACCOUNT_IDS],
+      requireCurrentAccountLoggedIn: true,
+      reportSourceAccountId: FIXED_REPORT_SOURCE_ACCOUNT_ID,
       reportSourceLabel: "固定 ChatGPT 日报账号（账号 1）",
       manualAccountSwitchOnly: true,
       workspaceRoot,
       sourceDirectory: path.join(home, ".codex", "automations"),
       jobs: {
         "archive-chatgpt-daily-report": defaultJob("archive-chatgpt-daily-report", memory),
+        "archive-codex-daily-report": defaultJob("archive-codex-daily-report", memory),
         "cognitive-observatory": defaultJob("cognitive-observatory", memory),
         chatgpt: defaultJob("chatgpt", memory),
         codex: defaultJob("codex", workspaceRoot),
@@ -162,8 +170,8 @@ function migrateConfig(input) {
     config.automation ??= {};
     // v4 described normal automation execution as the current higher-quota
     // account. v5 deliberately makes account-1 the only automatic target.
-    config.automation.executionAccountId = FIXED_AUTOMATION_ACCOUNT_ID;
-    config.automation.reportSourceAccountId = FIXED_AUTOMATION_ACCOUNT_ID;
+    config.automation.executionAccountId = FIXED_REPORT_SOURCE_ACCOUNT_ID;
+    config.automation.reportSourceAccountId = FIXED_REPORT_SOURCE_ACCOUNT_ID;
     config.automation.manualAccountSwitchOnly = true;
     delete config.automation.executionAccountPolicy;
     for (const account of config.accounts ?? []) {
@@ -172,12 +180,26 @@ function migrateConfig(input) {
     }
   }
   if (config.version === 5) {
-    config.version = CONFIG_VERSION;
+    config.version = 6;
     config.automation ??= {};
     config.automation.workspaceRoot ??= path.resolve(expandHome(process.env.CAR_WORKSPACE_ROOT || "~/Documents/codex"));
     config.automation.jobs ??= {};
     if (!isPlainObject(config.automation.jobs.codex)) {
       config.automation.jobs.codex = defaultJob("codex", config.automation.workspaceRoot);
+    }
+  }
+  if (config.version === 6) {
+    config.version = CONFIG_VERSION;
+    config.automation ??= {};
+    config.automation.allowedExecutionAccountIds = [...ALLOWED_AUTOMATION_ACCOUNT_IDS];
+    config.automation.requireCurrentAccountLoggedIn = true;
+    delete config.automation.executionAccountId;
+    config.automation.jobs ??= {};
+    if (!isPlainObject(config.automation.jobs["archive-codex-daily-report"])) {
+      const memoryCwd = config.automation.jobs["archive-chatgpt-daily-report"]?.cwds?.[0] ??
+        path.resolve(expandHome(process.env.CAR_MEMORY_ROOT || "~/Documents/Codex Memory"));
+      config.automation.jobs["archive-codex-daily-report"] =
+        defaultJob("archive-codex-daily-report", memoryCwd);
     }
   }
   if (config.routerBuild !== ROUTER_BUILD) {
@@ -246,10 +268,10 @@ export function validateConfig(config) {
     if (account.reportAccount) reportCount += 1;
   }
   if (reportCount !== 1) throw new Error("必须且只能指定一个 reportAccount。");
-  if (!ids.has(FIXED_AUTOMATION_ACCOUNT_ID) || !ids.has("account-2")) {
+  if (!ids.has(FIXED_REPORT_SOURCE_ACCOUNT_ID) || !ids.has("account-2")) {
     throw new Error("当前版本必须配置 account-1 和 account-2。");
   }
-  if (!config.accounts.find((account) => account.id === FIXED_AUTOMATION_ACCOUNT_ID)?.reportAccount) {
+  if (!config.accounts.find((account) => account.id === FIXED_REPORT_SOURCE_ACCOUNT_ID)?.reportAccount) {
     throw new Error("account-1 必须是唯一的 ChatGPT 日报来源账号。");
   }
 
@@ -266,18 +288,28 @@ export function validateConfig(config) {
     throw new Error("automation.auditScope 必须明确限制为配置的 Codex automations 目录。");
   }
   requireString(config.automation.reportSourceLabel, "automation.reportSourceLabel");
-  requireString(config.automation.executionAccountId, "automation.executionAccountId");
+  if (
+    !Array.isArray(config.automation.allowedExecutionAccountIds) ||
+    JSON.stringify(config.automation.allowedExecutionAccountIds) !==
+      JSON.stringify(ALLOWED_AUTOMATION_ACCOUNT_IDS)
+  ) {
+    throw new Error("所有正常自动化必须且只能允许当前已登录的 account-1 或 account-2 执行。");
+  }
+  requireBoolean(
+    config.automation.requireCurrentAccountLoggedIn,
+    "automation.requireCurrentAccountLoggedIn",
+  );
+  if (!config.automation.requireCurrentAccountLoggedIn) {
+    throw new Error("自动化执行账号必须是当前已登录的允许账号。");
+  }
   requireString(config.automation.reportSourceAccountId, "automation.reportSourceAccountId");
   requireBoolean(config.automation.manualAccountSwitchOnly, "automation.manualAccountSwitchOnly");
   requireString(config.automation.workspaceRoot, "automation.workspaceRoot");
-  if (config.automation.executionAccountId !== FIXED_AUTOMATION_ACCOUNT_ID) {
-    throw new Error("所有正常自动化必须固定使用 account-1 执行。");
-  }
-  if (config.automation.reportSourceAccountId !== FIXED_AUTOMATION_ACCOUNT_ID) {
+  if (config.automation.reportSourceAccountId !== FIXED_REPORT_SOURCE_ACCOUNT_ID) {
     throw new Error("ChatGPT 日报来源必须固定为 account-1。");
   }
   if (!config.automation.manualAccountSwitchOnly) {
-    throw new Error("account-2 只能由用户显式人工切换。");
+    throw new Error("账号切换必须由用户显式发起，自动化不得自行切换。");
   }
   config.automation.workspaceRoot = path.resolve(expandHome(config.automation.workspaceRoot));
   requireString(config.automation.sourceDirectory, "automation.sourceDirectory");
