@@ -76,8 +76,10 @@ export function defaultConfig() {
     version: CONFIG_VERSION,
     routerBuild: ROUTER_BUILD,
     warningThresholdPercent: 2,
-    pollIntervalSeconds: 60,
-    staleAfterSeconds: 300,
+    // The launch agent is disabled by default. These values are a conservative
+    // fallback only when a user explicitly starts the daemon.
+    pollIntervalSeconds: 600,
+    staleAfterSeconds: 900,
     paused: false,
     codexBinary: defaultCodexBinary(),
     ambientCodexHome: path.join(home, ".codex"),

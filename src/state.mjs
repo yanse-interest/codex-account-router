@@ -274,6 +274,23 @@ export async function syncOperationalState(paths, { paused, autoSwitchWhenSafe }
   }, { waitMs: 30_000 });
 }
 
+export async function syncCompatibilityState(paths, compatibility) {
+  return withProcessLock(paths.stateLock, async () => {
+    const current = await readState(paths);
+    const control = await readJson(paths.routingControl, defaultControl());
+    const currentConfig = await readJson(paths.config, null);
+    const safeState = buildSafeState({
+      ...current,
+      compatibility,
+      paused: currentConfig?.paused ?? current.paused,
+      autoSwitchWhenSafe:
+        currentConfig?.desktop?.autoSwitchWhenSafe ?? current.autoSwitchWhenSafe,
+    }, control, new Date().toISOString());
+    await writeJsonAtomic(paths.state, safeState);
+    return safeState;
+  }, { waitMs: 30_000 });
+}
+
 async function updateNotificationReceipt(paths, id, type) {
   return withProcessLock(paths.stateLock, async () => {
     const control = await readJson(paths.routingControl, defaultControl());

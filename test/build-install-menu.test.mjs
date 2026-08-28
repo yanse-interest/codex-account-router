@@ -7,6 +7,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import { ROUTER_BUILD } from "../src/build.mjs";
+import { ROUTER_VERSION } from "../src/build.mjs";
 
 const execFile = promisify(execFileCallback);
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
@@ -31,6 +32,11 @@ test("menu build is clean and passes strict deep signature verification", async 
   const menuSource = await fs.readFile(path.join(root, "menu", "CodexAccountRouterMenu.m"), "utf8");
   assert.match(menuSource, /taskRunning/);
   assert.match(menuSource, /refreshPending/);
+  assert.match(menuSource, /selector:@selector\(refreshLocalState\)/);
+  assert.match(menuSource, /selector:@selector\(refreshCompatibilityInBackground\)/);
+  assert.match(menuSource, /@"compatibility", @"check", @"--json"/);
+  assert.match(menuSource, /runRouter:@\[@"refresh", @"--json"\] showFailure:YES/);
+  assert.doesNotMatch(menuSource, /selector:@selector\(refreshInBackground\)/);
   assert.match(menuSource, /CAR_INTERACTIVE_PARENT_PID/);
   assert.match(menuSource, /isKindOfClass:NSNumber\.class/);
   assert.doesNotMatch(menuSource, /\/Users\//);
@@ -52,6 +58,19 @@ test("menu build is clean and passes strict deep signature verification", async 
   assert.match(installSource, /rollback-packages\/legacy-launchagents/);
   assert.match(installSource, /LEGACY_BOOTED_OUT/);
   assert.match(installSource, /NEW_AGENT_LOADED/);
+});
+
+test("authoritative package, lockfile and app metadata use one release version", async () => {
+  const packageJson = JSON.parse(await fs.readFile(path.join(root, "package.json"), "utf8"));
+  const lockfile = JSON.parse(await fs.readFile(path.join(root, "package-lock.json"), "utf8"));
+  const { stdout: appVersion } = await execFile("/usr/bin/plutil", [
+    "-extract", "CFBundleShortVersionString", "raw", "-o", "-",
+    path.join(root, "resources", "Info.plist"),
+  ]);
+  assert.equal(packageJson.version, ROUTER_VERSION);
+  assert.equal(lockfile.version, ROUTER_VERSION);
+  assert.equal(lockfile.packages[""].version, ROUTER_VERSION);
+  assert.equal(appVersion.trim(), ROUTER_VERSION);
 });
 
 test("isolated install replaces the whole app and removes legacy scheduler files", async (t) => {
@@ -99,6 +118,9 @@ test("isolated install replaces the whole app and removes legacy scheduler files
     "utf8",
   );
   assert.match(plist, /<key>Umask<\/key>\s*<integer>63<\/integer>/);
+  assert.match(plist, /<key>RunAtLoad<\/key>\s*<false\/>/);
+  assert.match(plist, /<key>KeepAlive<\/key>\s*<false\/>/);
+  assert.match(plist, /<key>Disabled<\/key>\s*<true\/>/);
 });
 
 test("isolated install fault after replacement restores the previous whole app", async (t) => {

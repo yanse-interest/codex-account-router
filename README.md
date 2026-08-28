@@ -9,6 +9,7 @@
 ## 它能做什么
 
 - **一眼看额度：**菜单栏直接显示当前账号的 5 小时和周额度，展开后可同时查看两个账号。
+- **空闲零额度探测：**菜单每 15 秒只重读本地状态，并每 5 分钟轻量检查一次本机 App/Codex 版本，不启动 App Server；后台 daemon 默认禁用。只有用户明确点击“读取最新额度”时才联网探测两个账号。
 - **快用完时提醒：**当前账号从 2% 以上降到 2% 或以下时，macOS 会主动告诉你哪个账号不足、哪个账号可以接力。
 - **你决定要不要换：**忽略、稍后或取消都不会切换；只有确认“安全切换”才会执行。
 - **切换后自动回来：**正常退出 ChatGPT，安全更换账号，再自动重新打开；不会强杀 ChatGPT。
@@ -83,6 +84,8 @@ npm run check
 ```
 
 安装脚本使用干净 staging 和整体替换。新的 source build 安装后仍保持 auto off，必须依次完成：
+
+安装生成的 LaunchAgent 默认禁用且不会自动启动 daemon。若用户显式运行 `routerctl daemon`，兜底探测周期为 10 分钟；正常菜单使用无需 daemon。
 
 1. `routerctl login account-1` 与 `routerctl login account-2`
 2. `routerctl bind-current ACCOUNT`

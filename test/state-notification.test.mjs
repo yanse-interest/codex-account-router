@@ -7,6 +7,7 @@ import { runtimePaths } from "../src/paths.mjs";
 import {
   markNotificationAction,
   markNotificationDelivered,
+  syncCompatibilityState,
   syncOperationalState,
   writeState,
 } from "../src/state.mjs";
@@ -178,4 +179,26 @@ test("pause projection is immediate and stale state writers reload config", asyn
   state = await writeState(paths, snapshot(accounts, stay, { paused: false }), { thresholdPercent: 2 });
   assert.equal(state.paused, true);
   assert.equal(state.automationStatus, "enabled_paused");
+});
+
+test("compatibility refresh updates only compatibility and preserves operational state", async (t) => {
+  const paths = await fixture(t);
+  const accounts = [
+    account("private-current-id", "账号 1", 20, 1000),
+    account("account-2", "账号 2", 30, 2000),
+  ];
+  const stay = { action: "stay", reasonCode: "current_above_threshold", targetAccountId: "private-current-id" };
+  const before = await writeState(paths, snapshot(accounts, stay), { thresholdPercent: 2 });
+  const compatibility = {
+    approved: false,
+    renewalEligible: true,
+    reasonCode: "official_update_renewal_available",
+    installed: { appVersion: "new-app", codexVersion: "new-cli", routerBuild: "same-build" },
+  };
+  const after = await syncCompatibilityState(paths, compatibility);
+  assert.deepEqual(after.accounts, before.accounts);
+  assert.deepEqual(after.route, before.route);
+  assert.deepEqual(after.desktop, before.desktop);
+  assert.deepEqual(after.notification, before.notification);
+  assert.deepEqual(after.compatibility, compatibility);
 });

@@ -34,6 +34,7 @@ import {
   markNotificationAction,
   markNotificationDelivered,
   readState,
+  syncCompatibilityState,
   syncOperationalState,
 } from "../src/state.mjs";
 import { withUserOperationLock } from "../src/user-operation.mjs";
@@ -194,6 +195,7 @@ routerctl adopt ACCOUNT [--replace] [--quit-app] [--reopen]
 routerctl bind-current ACCOUNT
 routerctl accounts verify
 routerctl switch ACCOUNT [--quit-app] [--reopen] [--smoke-test]
+routerctl compatibility check [--json]
 routerctl compatibility approve
 routerctl compatibility renew [--quit-app] [--reopen]
 routerctl pause | resume
@@ -319,6 +321,12 @@ async function main() {
       return switched;
     });
     print(result, json);
+    return;
+  }
+  if (command === "compatibility" && args[1] === "check") {
+    const compatibility = await checkCompatibility(config);
+    const state = await syncCompatibilityState(paths, compatibility);
+    print(json ? state : formatState(state), json);
     return;
   }
   if (command === "compatibility" && args[1] === "approve") {

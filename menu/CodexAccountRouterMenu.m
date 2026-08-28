@@ -178,6 +178,7 @@ static BOOL CARAcquireSingleInstanceLock(void) {
 @interface CARAppDelegate : NSObject <NSApplicationDelegate, UNUserNotificationCenterDelegate>
 @property(nonatomic, strong) NSStatusItem *statusItem;
 @property(nonatomic, strong) NSTimer *timer;
+@property(nonatomic, strong) NSTimer *compatibilityTimer;
 @property(nonatomic, assign) BOOL taskRunning;
 @property(nonatomic, assign) BOOL refreshPending;
 @property(nonatomic, strong) NSMutableSet<NSString *> *submittedNotificationIDs;
@@ -193,10 +194,16 @@ static BOOL CARAcquireSingleInstanceLock(void) {
   [self rebuildMenu];
   self.timer = [NSTimer scheduledTimerWithTimeInterval:15.0
                                                 target:self
-                                              selector:@selector(refreshInBackground)
+                                              selector:@selector(refreshLocalState)
                                               userInfo:nil
                                                repeats:YES];
-  [self refreshInBackground];
+  [self refreshLocalState];
+  self.compatibilityTimer = [NSTimer scheduledTimerWithTimeInterval:300.0
+                                                             target:self
+                                                           selector:@selector(refreshCompatibilityInBackground)
+                                                           userInfo:nil
+                                                            repeats:YES];
+  [self refreshCompatibilityInBackground];
 }
 
 - (void)configureNotifications {
@@ -245,12 +252,16 @@ static BOOL CARAcquireSingleInstanceLock(void) {
   return [object isKindOfClass:NSDictionary.class] ? object : nil;
 }
 
-- (void)refreshInBackground {
+- (void)refreshLocalState {
+  [self rebuildMenu];
+  [self processPendingNotification];
+}
+
+- (void)refreshCompatibilityInBackground {
   __weak typeof(self) weakSelf = self;
-  [self runRouter:@[@"refresh", @"--json"] showFailure:NO completion:^(BOOL success) {
-    [weakSelf rebuildMenu];
-    [weakSelf processPendingNotification];
-  }];
+  [self runRouter:@[@"compatibility", @"check", @"--json"]
+        showFailure:NO
+         completion:^(BOOL success) { [weakSelf refreshLocalState]; }];
 }
 
 - (void)rebuildMenu {
@@ -567,11 +578,16 @@ didReceiveNotificationResponse:(UNNotificationResponse *)response
 - (void)initializeRouter {
   __weak typeof(self) weakSelf = self;
   [self runRouter:@[@"init"] showFailure:YES completion:^(BOOL success) {
-    [weakSelf refreshInBackground];
+    [weakSelf refreshLocalState];
   }];
 }
 
-- (void)refreshNow { [self refreshInBackground]; }
+- (void)refreshNow {
+  __weak typeof(self) weakSelf = self;
+  [self runRouter:@[@"refresh", @"--json"] showFailure:YES completion:^(BOOL success) {
+    [weakSelf refreshLocalState];
+  }];
+}
 
 - (void)switchPrepared {
   NSString *target = [self readState][@"desktop"][@"preparedSwitchTarget"];
@@ -596,7 +612,7 @@ didReceiveNotificationResponse:(UNNotificationResponse *)response
   __weak typeof(self) weakSelf = self;
   [self runRouter:@[@"login", accountId]
         showFailure:YES
-         completion:^(BOOL success) { [weakSelf refreshInBackground]; }];
+         completion:^(BOOL success) { [weakSelf refreshLocalState]; }];
 }
 
 - (void)bindCurrentAccount:(NSMenuItem *)sender {
@@ -612,7 +628,7 @@ didReceiveNotificationResponse:(UNNotificationResponse *)response
   __weak typeof(self) weakSelf = self;
   [self runRouter:@[@"bind-current", accountId]
         showFailure:YES
-         completion:^(BOOL success) { [weakSelf refreshInBackground]; }];
+         completion:^(BOOL success) { [weakSelf refreshLocalState]; }];
 }
 
 - (void)confirmAndSwitch:(NSString *)accountId {
@@ -626,7 +642,7 @@ didReceiveNotificationResponse:(UNNotificationResponse *)response
   __weak typeof(self) weakSelf = self;
   [self runRouter:@[@"switch", accountId, @"--quit-app", @"--reopen"]
         showFailure:YES
-         completion:^(BOOL success) { [weakSelf refreshInBackground]; }];
+         completion:^(BOOL success) { [weakSelf refreshLocalState]; }];
 }
 
 - (void)renewCompatibility {
@@ -640,7 +656,7 @@ didReceiveNotificationResponse:(UNNotificationResponse *)response
   __weak typeof(self) weakSelf = self;
   [self runRouter:@[@"compatibility", @"renew", @"--quit-app", @"--reopen"]
         showFailure:YES
-         completion:^(BOOL success) { [weakSelf refreshInBackground]; }];
+         completion:^(BOOL success) { [weakSelf refreshLocalState]; }];
 }
 
 - (void)togglePause:(NSMenuItem *)sender {
@@ -648,7 +664,7 @@ didReceiveNotificationResponse:(UNNotificationResponse *)response
   __weak typeof(self) weakSelf = self;
   [self runRouter:@[paused ? @"resume" : @"pause"]
         showFailure:YES
-         completion:^(BOOL success) { [weakSelf refreshInBackground]; }];
+         completion:^(BOOL success) { [weakSelf refreshLocalState]; }];
 }
 
 - (void)openChatGPT {
@@ -700,7 +716,7 @@ didReceiveNotificationResponse:(UNNotificationResponse *)response
         [self showAlert:clean.length ? clean : @"操作未完成。"];
       }
       completion(success);
-      if (shouldRefresh && !self.taskRunning) [self refreshInBackground];
+      if (shouldRefresh && !self.taskRunning) [self refreshNow];
     });
   });
 }

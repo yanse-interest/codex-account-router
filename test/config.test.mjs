@@ -10,6 +10,8 @@ test("default config fixes normal automations and report source to account-1", (
   assert.equal(config.accounts.length, 2);
   assert.equal(config.accounts.filter((item) => item.reportAccount).length, 1);
   assert.equal(config.warningThresholdPercent, 2);
+  assert.equal(config.pollIntervalSeconds, 600);
+  assert.equal(config.staleAfterSeconds, 900);
   assert.equal(config.desktop.autoSwitchWhenSafe, false);
   assert.equal(config.automation.executionAccountId, "account-1");
   assert.equal(config.automation.reportSourceAccountId, "account-1");
