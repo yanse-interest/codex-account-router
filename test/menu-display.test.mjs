@@ -23,7 +23,8 @@ test("menu formats five-hour and weekly quota windows with reset times", async (
 int main(void) {
   @autoreleasepool {
     NSDictionary *account = @{
-      @"effectiveRemainingPercent": @18,
+      @"effectiveRemainingPercent": @4,
+      @"fetchedAt": @"2030-01-01T00:00:00Z",
       @"windows": @[
         @{@"remainingPercent": @18, @"windowDurationMins": @300, @"resetsAt": @1893456000},
         @{@"remainingPercent": @42, @"windowDurationMins": @10080, @"resetsAt": @1893888000}
@@ -34,13 +35,15 @@ int main(void) {
     NSCAssert([shortWindow[@"remainingPercent"] isEqual:@18], @"wrong short window");
     NSCAssert([weeklyWindow[@"remainingPercent"] isEqual:@42], @"wrong weekly window");
     NSString *status = CARStatusTitle(account, [NSDate dateWithTimeIntervalSince1970:1893450000]);
-    NSCAssert([status containsString:@"5h18%"], @"missing five-hour quota");
-    NSCAssert([status containsString:@"周42%"], @"missing weekly quota");
-    NSCAssert([status containsString:@"↻"], @"missing reset marker");
+    NSCAssert([status isEqual:@"⇄ 5h18%"], @"status title is not compact five-hour quota");
+    NSCAssert(![status containsString:@"周"], @"status title includes long weekly detail");
     NSString *detail = CARQuotaDetailTitle(@"周额度", weeklyWindow,
         [NSDate dateWithTimeIntervalSince1970:1893450000]);
     NSCAssert([detail containsString:@"周额度：42% · 重置"], @"missing weekly detail");
+    NSString *lastRead = CARLastReadTitle(account, [NSDate dateWithTimeIntervalSince1970:1893450000]);
+    NSCAssert([lastRead containsString:@"上次读取："], @"missing refresh detail");
     NSCAssert([CARStatusTitle(nil, NSDate.date) isEqual:@"⇄ --"], @"wrong empty status");
+    NSCAssert([CARStatusTitle(@{}, NSDate.date) isEqual:@"⇄ 5h--"], @"wrong missing five-hour status");
     NSDictionary *multipleBuckets = @{
       @"windows": @[
         @{@"remainingPercent": @91, @"windowDurationMins": @300, @"resetsAt": @1893459000},
@@ -68,8 +71,7 @@ int main(void) {
         @"reauthentication state is not actionable");
     NSString *blockingStatus = CARStatusTitle(multipleBuckets,
         [NSDate dateWithTimeIntervalSince1970:1893450000]);
-    NSCAssert([blockingStatus containsString:@"5h7%"], @"wrong multi-bucket five-hour title");
-    NSCAssert([blockingStatus containsString:@"周5%"], @"wrong multi-bucket weekly title");
+    NSCAssert([blockingStatus isEqual:@"⇄ 5h7%"], @"status did not use blocking five-hour quota");
     NSDictionary *state = @{
       @"accounts": @[
         @{@"id": @"account-1", @"label": @"账号 1"},

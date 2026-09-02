@@ -5,4 +5,7 @@ export const COMPATIBILITY_RENEWAL_PREDECESSOR_BUILDS = Object.freeze([
   "0.6.0+20260714.compatibility-renewal.1",
   "0.7.0+20260716.update-continuity.1",
   "0.7.1+20260717.app-server-lock-wait.1",
+  // 0.7.3 retained the 0.7.2 build identifier.
+  "0.7.2+20260723.reauth-diagnostics.1",
+  "0.7.4+20260802.automation-policy.1",
 ]);

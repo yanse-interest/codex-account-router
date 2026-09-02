@@ -8,7 +8,7 @@
 
 ## 它能做什么
 
-- **一眼看额度：**菜单栏直接显示当前账号的 5 小时和周额度，展开后可同时查看两个账号。
+- **一眼看额度：**菜单栏以紧凑的当前 5 小时额度摘要常驻显示，避免刘海屏空间压力；展开后可查看两个账号完整的 5 小时、周额度和读取时间。
 - **空闲零额度探测：**菜单每 15 秒只重读本地状态，并每 5 分钟轻量检查一次本机 App/Codex 版本，不启动 App Server；后台 daemon 默认禁用。只有用户明确点击“读取最新额度”时才联网探测两个账号。
 - **快用完时提醒：**当前账号从 2% 以上降到 2% 或以下时，macOS 会主动告诉你哪个账号不足、哪个账号可以接力。
 - **你决定要不要换：**忽略、稍后或取消都不会切换；只有确认“安全切换”才会执行。
@@ -29,9 +29,9 @@
 - 菜单、daemon 与人工切换撞上同一账号的短暂 App Server 会话时会有界等待，不再因刷新竞争误报账号离线或让切换随机失败。
 - 额度接口返回安全的授权、限流、网络或忙碌类别；账号授权失效时菜单明确显示“需重新登录”，不再笼统误报探测失败。
 - compatibility 同时锁定 router build、ChatGPT App 版本和 Codex CLI 版本；批准前要求当前 build 的双向 smoke。
-- 官方 ChatGPT 更新导致 App、内置 Codex 或两者版本变化时，只要 router build 仍匹配旧批准，菜单就会显示“检测到官方更新，待验证”。用户确认后，路由器请求 App 正常退出，校验 Bundle ID、Team ID 与 deep/strict 签名，完成双向往返 smoke 并回到原账号后续签批准；无法正常退出或身份不匹配时 fail closed。
+- 官方 ChatGPT 更新导致 App、内置 Codex 或两者版本变化时，只要 router build 仍匹配旧批准，菜单就会显示“检测到版本更新，待验证”。明确白名单中的已批准 router 前序 build 升级后，即使 App/Codex 未变化，也使用相同的续批流程；未知 build 仍要求完整验收。用户确认后，路由器请求 App 正常退出，校验 Bundle ID、Team ID 与 deep/strict 签名，完成双向往返 smoke 并回到原账号后续签批准；无法正常退出或身份不匹配时 fail closed。
 - 新 build 迁移会清除旧批准、旧 smoke，并强制 `autoSwitchWhenSafe=false`。
-- v0.7 安装时只为明确列入白名单的 v0.6 直升保留上一组 App/Codex/router 批准值作为一次性续批来源；该旧批准不会让新 build 进入 approved，旧 smoke 仍删除，必须由 v0.7 完成新的签名校验和双向 smoke 后才能恢复批准。
+- 安装时只为明确列入白名单的前序 build 保留上一组 App/Codex/router 批准值作为一次性续批来源；该旧批准不会让新 build 进入 approved，旧 smoke 仍删除，必须由新 build 完成新的签名校验和双向 smoke 后才能恢复批准。
 - 安装器会先卸载旧的 `com.shiba.codex-account-router` LaunchAgent；新 daemon 成功加载后将旧 plist 移入 runtime 回滚目录，避免旧、新标签在登录后同时启动。新 daemon 加载失败时会恢复旧 LaunchAgent。
 - 路由状态转换与通知排队、送达、操作事件以槽位编号写入最多 200 条的本机脱敏账本；不写邮箱、token、auth、cookie 或配置标签。
 - 可用 `routerctl events --json` 只读查看该账本，事后确认阈值提醒是否排队、送达或进入安全切换入口。
@@ -103,7 +103,7 @@ npm run check
 routerctl compatibility renew --quit-app --reopen
 ```
 
-续批要求 router build 仍匹配旧批准，并验证当前 App 的 Bundle ID、官方 Team ID 与 deep/strict 代码签名；它会正常退出 App、双向切换并返回原账号，成功后重新打开 App，且自动路由仍保持关闭。router build、Bundle ID 或签名身份变化时继续 fail closed。
+续批要求 router build 仍匹配旧批准，或旧批准来自明确白名单中的前序 build；并验证当前 App 的 Bundle ID、官方 Team ID 与 deep/strict 代码签名。它会正常退出 App、双向切换并返回原账号，成功后重新打开 App，且自动路由仍保持关闭。未知 router build、Bundle ID 或签名身份变化时继续 fail closed。
 
 ## Automation audit
 

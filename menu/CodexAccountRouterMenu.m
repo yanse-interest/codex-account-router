@@ -112,12 +112,7 @@ static NSString *CARAccountAvailabilityText(NSDictionary *account) {
 static NSString *CARStatusTitle(NSDictionary *account, NSDate *now) {
   if (!account) return @"⇄ --";
   NSDictionary *shortWindow = CARQuotaWindow(account, NO);
-  NSDictionary *weeklyWindow = CARQuotaWindow(account, YES);
-  NSString *shortRemaining = shortWindow ? CARRemainingText(shortWindow) : @"--";
-  NSString *reset = CARResetText(shortWindow[@"resetsAt"], YES, now);
-  NSString *weeklyRemaining = weeklyWindow ? CARRemainingText(weeklyWindow) : @"未知";
-  return [NSString stringWithFormat:@"⇄ 5h%@ ↻%@ · 周%@",
-                                    shortRemaining, reset, weeklyRemaining];
+  return [NSString stringWithFormat:@"⇄ 5h%@", shortWindow ? CARRemainingText(shortWindow) : @"--"];
 }
 
 static NSString *CARQuotaDetailTitle(NSString *label, NSDictionary *window, NSDate *now) {
@@ -126,6 +121,20 @@ static NSString *CARQuotaDetailTitle(NSString *label, NSDictionary *window, NSDa
                                     label,
                                     CARRemainingText(window),
                                     CARResetText(window[@"resetsAt"], NO, now)];
+}
+
+static NSString *CARLastReadTitle(NSDictionary *account, NSDate *now) {
+  NSString *fetchedAt = [account[@"fetchedAt"] isKindOfClass:NSString.class] ? account[@"fetchedAt"] : nil;
+  if (!fetchedAt) return @"    上次读取：未知";
+  NSISO8601DateFormatter *parser = [[NSISO8601DateFormatter alloc] init];
+  NSDate *date = [parser dateFromString:fetchedAt];
+  if (!date) return @"    上次读取：未知";
+  NSDateFormatter *formatter = [[NSDateFormatter alloc] init];
+  formatter.locale = [NSLocale localeWithLocaleIdentifier:@"zh_CN"];
+  formatter.dateFormat = [NSCalendar.currentCalendar isDate:date inSameDayAsDate:now]
+      ? @"今天 HH:mm"
+      : @"M月d日 HH:mm";
+  return [NSString stringWithFormat:@"    上次读取：%@", [formatter stringFromDate:date]];
 }
 
 static NSDictionary *CARAccountById(NSArray *accounts, NSString *accountId) {
@@ -314,6 +323,12 @@ static BOOL CARAcquireSingleInstanceLock(void) {
             keyEquivalent:@""];
         weeklyQuota.enabled = NO;
         [menu addItem:weeklyQuota];
+        NSMenuItem *lastRead = [[NSMenuItem alloc]
+            initWithTitle:CARLastReadTitle(account, now)
+                   action:nil
+            keyEquivalent:@""];
+        lastRead.enabled = NO;
+        [menu addItem:lastRead];
       }
     }
 
@@ -397,7 +412,7 @@ static BOOL CARAcquireSingleInstanceLock(void) {
     BOOL renewalEligible = [compatibility[@"renewalEligible"] boolValue];
     NSString *compatibilityStatus = [compatibility[@"approved"] boolValue]
         ? @"已批准"
-        : (renewalEligible ? @"检测到官方更新，待验证" : @"未批准");
+        : (renewalEligible ? @"检测到版本更新，待验证" : @"未批准");
     NSString *compatibilityText = [NSString stringWithFormat:@"兼容性：%@ · %@",
         compatibilityStatus,
         build];

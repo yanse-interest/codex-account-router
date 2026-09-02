@@ -14,10 +14,10 @@
 - Auth files must be owner-only regular files with no extra hard links; parent directories must be owner-only real directories.
 - Rate limits must be fresh and internally consistent. Conflicting compatibility and detailed snapshots produce unknown quota.
 - Automatic switching requires an approved router build, approved App/Codex versions and matching bidirectional smoke evidence.
-- An official update may use the explicit compatibility-renewal flow when the App version, bundled Codex version, or both changed while the previously approved router build remains current. Renewal requires the configured Bundle ID and Team ID, a valid deep/strict code signature, a graceful ChatGPT exit, a bidirectional smoke round trip, and a confirmed return to the original account. It never force-kills the App or enables automatic switching.
+- An official update may use the explicit compatibility-renewal flow when the App version, bundled Codex version, or both changed while the previously approved router build remains current. An explicitly allowlisted predecessor router build may also use that flow once with an unchanged App/Codex tuple. Renewal requires the configured Bundle ID and Team ID, a valid deep/strict code signature, a graceful ChatGPT exit, a bidirectional smoke round trip, and a confirmed return to the original account. It never force-kills the App or enables automatic switching.
 - Low-quota notification delivery never bypasses the existing manual-switch confirmation, graceful-quit requirement, auth transaction, or compatibility gate.
 - A build migration disables automatic switching and invalidates prior approvals and smoke evidence.
-- An explicitly allowlisted immediate predecessor may retain its approved version tuple only as renewal provenance. It does not approve the new router build; old smoke is deleted, and the new build must complete signature verification and a fresh bidirectional round trip before approval.
+- An explicitly allowlisted predecessor build may retain its approved version tuple only as renewal provenance. It does not approve the new router build; old smoke is deleted, and the new build must complete signature verification and a fresh bidirectional round trip before approval.
 
 ## Transaction phases
 

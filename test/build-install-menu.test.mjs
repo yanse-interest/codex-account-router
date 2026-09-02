@@ -39,11 +39,13 @@ test("menu build is clean and passes strict deep signature verification", async 
   assert.doesNotMatch(menuSource, /selector:@selector\(refreshInBackground\)/);
   assert.match(menuSource, /CAR_INTERACTIVE_PARENT_PID/);
   assert.match(menuSource, /isKindOfClass:NSNumber\.class/);
+  assert.match(menuSource, /return \[NSString stringWithFormat:@"⇄ 5h%@", shortWindow \? CARRemainingText\(shortWindow\) : @"--"\]/);
+  assert.match(menuSource, /CARLastReadTitle/);
   assert.doesNotMatch(menuSource, /\/Users\//);
   assert.match(menuSource, /CAR_ROUTERCTL_PATH/);
   assert.match(menuSource, /主动提醒：已发送/);
   assert.match(menuSource, /验证更新并继续使用/);
-  assert.match(menuSource, /检测到官方更新，待验证/);
+  assert.match(menuSource, /检测到版本更新，待验证/);
   assert.match(menuSource, /@"compatibility", @"renew", @"--quit-app", @"--reopen"/);
   assert.doesNotMatch(menuSource, /主动提醒：已发送，可从上方安全切换/);
   assert.doesNotMatch(menuSource, /主动提醒：已发送，等待新鲜额度复核/);

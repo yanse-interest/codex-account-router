@@ -87,18 +87,27 @@ export function officialUpdateRenewalEligibility(config, installed) {
       )) {
     return { eligible: false, reasonCode: "approved_router_build_changed" };
   }
+  const routerBuildChanged = config.desktop.approvedRouterBuild !== ROUTER_BUILD;
   const appChanged = config.desktop.approvedAppVersion !== installed.appVersion;
   const codexChanged = config.desktop.approvedCodexVersion !== installed.codexVersion;
-  if (!appChanged && !codexChanged) {
+  if (!routerBuildChanged && !appChanged && !codexChanged) {
     return { eligible: false, reasonCode: "approved_versions_unchanged" };
   }
   return {
     eligible: true,
-    reasonCode: appChanged && codexChanged
-      ? "app_and_codex_versions_changed"
-      : appChanged
-        ? "app_version_changed"
-        : "codex_version_changed",
+    reasonCode: routerBuildChanged
+      ? appChanged && codexChanged
+        ? "router_build_app_and_codex_versions_changed"
+        : appChanged
+          ? "router_build_and_app_version_changed"
+          : codexChanged
+            ? "router_build_and_codex_version_changed"
+            : "router_build_changed"
+      : appChanged && codexChanged
+        ? "app_and_codex_versions_changed"
+        : appChanged
+          ? "app_version_changed"
+          : "codex_version_changed",
   };
 }
 
@@ -163,7 +172,7 @@ export async function checkCompatibility(
           : approved
             ? "approved"
             : renewal.eligible
-              ? "official_update_renewal_available"
+              ? "compatibility_renewal_available"
               : "version_or_build_not_approved",
     };
   } catch {

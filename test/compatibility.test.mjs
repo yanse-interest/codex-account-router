@@ -49,7 +49,7 @@ test("the allowlisted predecessor approval is retained only as renewal provenanc
   t.after(() => fs.rm(root, { recursive: true, force: true }));
   const runtime = path.join(root, "runtime");
   await fs.mkdir(runtime, { recursive: true, mode: 0o700 });
-  const predecessor = "0.6.0+20260714.compatibility-renewal.1";
+  const predecessor = "0.7.4+20260802.automation-policy.1";
   const config = defaultConfig();
   config.routerBuild = predecessor;
   config.desktop.autoSwitchWhenSafe = true;
@@ -73,6 +73,18 @@ test("the allowlisted predecessor approval is retained only as renewal provenanc
   assert.equal(migrated.desktop.approvedRouterBuild, predecessor);
   await assert.rejects(fs.access(runtimePaths(env).compatibilitySmoke), { code: "ENOENT" });
 
+  const sameAppAndCodexCompatibility = await checkCompatibility(migrated, {
+    installedVersions: async () => ({
+      bundleIdentifier: migrated.desktop.bundleIdentifier,
+      appVersion: "approved-app",
+      codexVersion: "approved-codex",
+      routerBuild: ROUTER_BUILD,
+    }),
+  });
+  assert.equal(sameAppAndCodexCompatibility.approved, false);
+  assert.equal(sameAppAndCodexCompatibility.renewalEligible, true);
+  assert.equal(sameAppAndCodexCompatibility.renewalReasonCode, "router_build_changed");
+
   const compatibility = await checkCompatibility(migrated, {
     installedVersions: async () => ({
       bundleIdentifier: migrated.desktop.bundleIdentifier,
@@ -83,7 +95,7 @@ test("the allowlisted predecessor approval is retained only as renewal provenanc
   });
   assert.equal(compatibility.approved, false);
   assert.equal(compatibility.renewalEligible, true);
-  assert.equal(compatibility.renewalReasonCode, "app_and_codex_versions_changed");
+  assert.equal(compatibility.renewalReasonCode, "router_build_app_and_codex_versions_changed");
 });
 
 test("compatibility approval evidence must cover both directions for this build and versions", async (t) => {
@@ -138,7 +150,7 @@ test("an official App or bundled Codex update exposes renewal without weakening 
   });
   assert.equal(compatibility.approved, false);
   assert.equal(compatibility.renewalEligible, true);
-  assert.equal(compatibility.reasonCode, "official_update_renewal_available");
+  assert.equal(compatibility.reasonCode, "compatibility_renewal_available");
 
   installed.codexVersion = "codex-changed";
   assert.deepEqual(appUpdateRenewalEligibility(config, installed), {
