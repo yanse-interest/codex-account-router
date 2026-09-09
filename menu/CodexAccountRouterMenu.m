@@ -30,12 +30,20 @@ static double CARComparableReset(NSDictionary *window) {
 
 static NSDictionary *CARQuotaWindow(NSDictionary *account, BOOL weekly) {
   NSArray *windows = [account[@"windows"] isKindOfClass:NSArray.class] ? account[@"windows"] : @[];
+  BOOL hasPrimaryCodexBucket = NO;
+  for (id value in windows) {
+    if ([value isKindOfClass:NSDictionary.class] && [value[@"limitId"] isEqual:@"codex"]) {
+      hasPrimaryCodexBucket = YES;
+      break;
+    }
+  }
   NSDictionary *best = nil;
   double bestDistance = DBL_MAX;
   double targetMinutes = weekly ? 10080.0 : 300.0;
   for (id value in windows) {
     if (![value isKindOfClass:NSDictionary.class]) continue;
     NSDictionary *window = value;
+    if (hasPrimaryCodexBucket && ![window[@"limitId"] isEqual:@"codex"]) continue;
     id durationValue = window[@"windowDurationMins"];
     if (![durationValue isKindOfClass:NSNumber.class]) continue;
     double duration = [durationValue doubleValue];
@@ -109,10 +117,32 @@ static NSString *CARAccountAvailabilityText(NSDictionary *account) {
   return [account[@"loggedIn"] boolValue] ? CARAccountSummaryText(account) : @"未登录";
 }
 
-static NSString *CARStatusTitle(NSDictionary *account, NSDate *now) {
-  if (!account) return @"⇄ --";
-  NSDictionary *shortWindow = CARQuotaWindow(account, NO);
-  return [NSString stringWithFormat:@"⇄ 5h%@", shortWindow ? CARRemainingText(shortWindow) : @"--"];
+static NSString *CARSlotNumber(NSString *slot) {
+  NSRange dash = [slot rangeOfString:@"-" options:NSBackwardsSearch];
+  return dash.location == NSNotFound ? slot : [slot substringFromIndex:dash.location + 1];
+}
+
+static NSDictionary *CARQuotaSnapshotForSlot(NSDictionary *quotaDisplay, NSString *slot) {
+  NSArray *snapshots = [quotaDisplay[@"accounts"] isKindOfClass:NSArray.class]
+      ? quotaDisplay[@"accounts"] : @[];
+  for (id value in snapshots) {
+    if ([value isKindOfClass:NSDictionary.class] && [value[@"accountSlot"] isEqual:slot]) return value;
+  }
+  return nil;
+}
+
+static NSString *CARStatusTitle(NSDictionary *quotaDisplay, BOOL refreshing, NSDate *now) {
+  if (refreshing) return @"↻ 两账号读取中…";
+  NSString *currentSlot = [quotaDisplay[@"currentAccountStatus"] isEqual:@"confirmed"]
+      ? quotaDisplay[@"currentAccountSlot"] : nil;
+  if (!currentSlot) return @"⚠ 当前账号未知";
+  NSDictionary *snapshot = CARQuotaSnapshotForSlot(quotaDisplay, currentSlot);
+  NSString *prefix = [snapshot[@"status"] isEqual:@"error"] ? @"⚠" : @"●";
+  NSDictionary *shortWindow = CARQuotaWindow(snapshot, NO);
+  NSDictionary *weeklyWindow = CARQuotaWindow(snapshot, YES);
+  return [NSString stringWithFormat:@"%@%@ 5h%@ · 周%@", prefix, CARSlotNumber(currentSlot),
+      shortWindow ? CARRemainingText(shortWindow) : @"--",
+      weeklyWindow ? CARRemainingText(weeklyWindow) : @"--"];
 }
 
 static NSString *CARQuotaDetailTitle(NSString *label, NSDictionary *window, NSDate *now) {
@@ -128,6 +158,10 @@ static NSString *CARLastReadTitle(NSDictionary *account, NSDate *now) {
   if (!fetchedAt) return @"    上次读取：未知";
   NSISO8601DateFormatter *parser = [[NSISO8601DateFormatter alloc] init];
   NSDate *date = [parser dateFromString:fetchedAt];
+  if (!date) {
+    parser.formatOptions = NSISO8601DateFormatWithInternetDateTime | NSISO8601DateFormatWithFractionalSeconds;
+    date = [parser dateFromString:fetchedAt];
+  }
   if (!date) return @"    上次读取：未知";
   NSDateFormatter *formatter = [[NSDateFormatter alloc] init];
   formatter.locale = [NSLocale localeWithLocaleIdentifier:@"zh_CN"];
@@ -142,6 +176,18 @@ static NSDictionary *CARAccountById(NSArray *accounts, NSString *accountId) {
     if ([value isKindOfClass:NSDictionary.class] && [value[@"id"] isEqual:accountId]) return value;
   }
   return nil;
+}
+
+// Share the display snapshot without changing routing or login state.
+static NSDictionary *CARAccountQuotaForDisplay(NSDictionary *account, NSDictionary *quotaDisplay) {
+  NSDictionary *snapshot = CARQuotaSnapshotForSlot(quotaDisplay, account[@"id"]);
+  NSArray *windows = [snapshot[@"windows"] isKindOfClass:NSArray.class] ? snapshot[@"windows"] : nil;
+  if (!snapshot || !windows.count) return account;
+  NSMutableDictionary *display = [account mutableCopy];
+  for (NSString *key in @[@"windows", @"fetchedAt", @"effectiveRemainingPercent", @"status", @"errorCode"]) {
+    if (snapshot[key]) display[key] = snapshot[key];
+  }
+  return display;
 }
 
 static NSDictionary *CARLowQuotaNotificationContent(NSDictionary *state) {
@@ -186,10 +232,8 @@ static BOOL CARAcquireSingleInstanceLock(void) {
 
 @interface CARAppDelegate : NSObject <NSApplicationDelegate, UNUserNotificationCenterDelegate>
 @property(nonatomic, strong) NSStatusItem *statusItem;
-@property(nonatomic, strong) NSTimer *timer;
-@property(nonatomic, strong) NSTimer *compatibilityTimer;
+@property(nonatomic, strong) NSMenu *statusMenu;
 @property(nonatomic, assign) BOOL taskRunning;
-@property(nonatomic, assign) BOOL refreshPending;
 @property(nonatomic, strong) NSMutableSet<NSString *> *submittedNotificationIDs;
 @end
 
@@ -200,19 +244,11 @@ static BOOL CARAcquireSingleInstanceLock(void) {
   self.submittedNotificationIDs = [NSMutableSet set];
   [self configureNotifications];
   self.statusItem.button.title = @"⇄ --";
+  self.statusItem.button.target = self;
+  self.statusItem.button.action = @selector(statusItemClicked:);
+  [self.statusItem.button sendActionOn:(NSEventMaskLeftMouseDown | NSEventMaskRightMouseDown)];
   [self rebuildMenu];
-  self.timer = [NSTimer scheduledTimerWithTimeInterval:15.0
-                                                target:self
-                                              selector:@selector(refreshLocalState)
-                                              userInfo:nil
-                                               repeats:YES];
-  [self refreshLocalState];
-  self.compatibilityTimer = [NSTimer scheduledTimerWithTimeInterval:300.0
-                                                             target:self
-                                                           selector:@selector(refreshCompatibilityInBackground)
-                                                           userInfo:nil
-                                                            repeats:YES];
-  [self refreshCompatibilityInBackground];
+  // Launch reads cached display only; quota network access requires a click.
 }
 
 - (void)configureNotifications {
@@ -266,40 +302,52 @@ static BOOL CARAcquireSingleInstanceLock(void) {
   [self processPendingNotification];
 }
 
-- (void)refreshCompatibilityInBackground {
-  __weak typeof(self) weakSelf = self;
-  [self runRouter:@[@"compatibility", @"check", @"--json"]
-        showFailure:NO
-         completion:^(BOOL success) { [weakSelf refreshLocalState]; }];
-}
-
 - (void)rebuildMenu {
   NSDictionary *state = [self readState];
   NSMenu *menu = [[NSMenu alloc] init];
   if (state) {
     NSArray *accounts = state[@"accounts"] ?: @[];
     NSDictionary *desktop = state[@"desktop"] ?: @{};
-    NSString *currentId = desktop[@"currentAccountId"];
-    NSDictionary *current = CARAccountById(accounts, currentId);
-    self.statusItem.button.title = CARStatusTitle(current, NSDate.date);
-    NSDictionary *currentShortWindow = CARQuotaWindow(current, NO);
-    NSDictionary *currentWeeklyWindow = CARQuotaWindow(current, YES);
-    self.statusItem.button.toolTip = [NSString stringWithFormat:@"Codex 账号路由器\n%@\n%@",
-        CARQuotaDetailTitle(@"5 小时额度", currentShortWindow, NSDate.date),
-        CARQuotaDetailTitle(@"周额度", currentWeeklyWindow, NSDate.date)];
+    NSDictionary *quotaDisplay = [state[@"quotaDisplay"] isKindOfClass:NSDictionary.class]
+        ? state[@"quotaDisplay"] : @{};
+    NSString *currentId = [quotaDisplay[@"currentAccountStatus"] isEqual:@"confirmed"]
+        ? quotaDisplay[@"currentAccountSlot"] : nil;
+    self.statusItem.button.title = CARStatusTitle(quotaDisplay, self.taskRunning, NSDate.date);
+    NSMutableArray<NSString *> *tooltipLines = [NSMutableArray arrayWithObject:
+        @"Codex 额度（左键同时刷新两个账号 · 右键菜单）"];
+    if (!currentId) [tooltipLines addObject:@"当前账号：未确认"];
+    for (NSDictionary *account in accounts) {
+      NSDictionary *snapshot = CARQuotaSnapshotForSlot(quotaDisplay, account[@"id"]);
+      NSString *label = account[@"label"] ?: account[@"id"];
+      NSString *currentMark = [account[@"id"] isEqual:currentId] ? @"（当前）" : @"";
+      NSString *failure = [snapshot[@"status"] isEqual:@"error"] ? @" · 本次失败，显示缓存" : @"";
+      [tooltipLines addObject:[NSString stringWithFormat:@"%@%@：5h %@ · 周 %@%@",
+          label, currentMark,
+          CARRemainingText(CARQuotaWindow(snapshot, NO)),
+          CARRemainingText(CARQuotaWindow(snapshot, YES)), failure]];
+    }
+    self.statusItem.button.toolTip = [tooltipLines componentsJoinedByString:@"\n"];
 
     for (NSDictionary *account in accounts) {
+      NSDictionary *quotaAccount = CARAccountQuotaForDisplay(account, quotaDisplay);
       NSString *accountId = account[@"id"] ?: @"";
       NSString *label = account[@"label"] ?: accountId;
+      NSDictionary *snapshot = CARQuotaSnapshotForSlot(quotaDisplay, accountId);
+      BOOL fresh = [snapshot[@"status"] isEqual:@"fresh"];
+      BOOL failed = [snapshot[@"status"] isEqual:@"error"];
       BOOL loggedIn = [account[@"loggedIn"] boolValue];
       NSString *errorCode = [account[@"errorCode"] isKindOfClass:NSString.class]
           ? account[@"errorCode"]
           : nil;
-      BOOL needsLogin = !loggedIn || [errorCode isEqual:@"reauthentication_required"];
+      BOOL needsLogin = !fresh && ([snapshot[@"errorCode"] isEqual:@"quota_reauthentication_required"] ||
+          !loggedIn || [errorCode isEqual:@"reauthentication_required"]);
       NSMutableArray<NSString *> *badges = [NSMutableArray array];
       if ([accountId isEqual:currentId]) [badges addObject:@"当前"];
       if ([account[@"reportAccount"] boolValue]) [badges addObject:@"日报"];
-      NSString *remainingText = CARAccountAvailabilityText(account);
+      if (failed) [badges addObject:needsLogin ? @"需重新登录 · 缓存" : @"本次失败 · 缓存"];
+      else if (!fresh) [badges addObject:@"尚未更新"];
+      NSString *remainingText = quotaAccount != account
+          ? CARAccountSummaryText(quotaAccount) : CARAccountAvailabilityText(account);
       NSString *badgeText = badges.count ? [NSString stringWithFormat:@" · %@", [badges componentsJoinedByString:@" · "]] : @"";
       NSString *title = [NSString stringWithFormat:@"%@  %@%@", label, remainingText, badgeText];
       NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:title
@@ -307,24 +355,25 @@ static BOOL CARAcquireSingleInstanceLock(void) {
                                             keyEquivalent:@""];
       item.target = self;
       item.representedObject = accountId;
-      item.enabled = !self.taskRunning && (needsLogin || ![accountId isEqual:currentId]);
+      BOOL currentKnown = currentId.length > 0;
+      item.enabled = !self.taskRunning && (needsLogin || (currentKnown && ![accountId isEqual:currentId]));
       [menu addItem:item];
-      if (loggedIn) {
+      if (loggedIn || quotaAccount != account) {
         NSDate *now = NSDate.date;
         NSMenuItem *shortQuota = [[NSMenuItem alloc]
-            initWithTitle:CARQuotaDetailTitle(@"5 小时额度", CARQuotaWindow(account, NO), now)
+            initWithTitle:CARQuotaDetailTitle(@"5 小时额度", CARQuotaWindow(quotaAccount, NO), now)
                    action:nil
             keyEquivalent:@""];
         shortQuota.enabled = NO;
         [menu addItem:shortQuota];
         NSMenuItem *weeklyQuota = [[NSMenuItem alloc]
-            initWithTitle:CARQuotaDetailTitle(@"周额度", CARQuotaWindow(account, YES), now)
+            initWithTitle:CARQuotaDetailTitle(@"周额度", CARQuotaWindow(quotaAccount, YES), now)
                    action:nil
             keyEquivalent:@""];
         weeklyQuota.enabled = NO;
         [menu addItem:weeklyQuota];
         NSMenuItem *lastRead = [[NSMenuItem alloc]
-            initWithTitle:CARLastReadTitle(account, now)
+            initWithTitle:CARLastReadTitle(quotaAccount, now)
                    action:nil
             keyEquivalent:@""];
         lastRead.enabled = NO;
@@ -334,25 +383,14 @@ static BOOL CARAcquireSingleInstanceLock(void) {
 
     if (![currentId isKindOfClass:NSString.class] || currentId.length == 0) {
       [menu addItem:NSMenuItem.separatorItem];
-      NSMenuItem *heading = [[NSMenuItem alloc] initWithTitle:@"首次设置：当前桌面是…" action:nil keyEquivalent:@""];
+      NSMenuItem *heading = [[NSMenuItem alloc] initWithTitle:@"当前账号未确认；先左键刷新" action:nil keyEquivalent:@""];
       heading.enabled = NO;
       [menu addItem:heading];
-      for (NSDictionary *account in accounts) {
-        NSString *label = account[@"label"] ?: account[@"id"];
-        NSString *suffix = [account[@"reportAccount"] boolValue] ? @"（日报账号）" : @"";
-        NSMenuItem *adopt = [[NSMenuItem alloc]
-            initWithTitle:[NSString stringWithFormat:@"%@%@", label, suffix]
-                   action:@selector(bindCurrentAccount:)
-            keyEquivalent:@""];
-        adopt.target = self;
-        adopt.representedObject = account[@"id"];
-        adopt.enabled = !self.taskRunning;
-        [menu addItem:adopt];
-      }
     }
 
     NSString *prepared = desktop[@"preparedSwitchTarget"];
-    if ([prepared isKindOfClass:NSString.class] && prepared.length > 0) {
+    if ([prepared isKindOfClass:NSString.class] && prepared.length > 0 &&
+        currentId.length > 0 && ![prepared isEqual:currentId]) {
       NSDictionary *preparedAccount = CARAccountById(accounts, prepared);
       NSString *preparedLabel = preparedAccount[@"label"] ?: prepared;
       [menu addItem:NSMenuItem.separatorItem];
@@ -390,7 +428,7 @@ static BOOL CARAcquireSingleInstanceLock(void) {
         ? @"主动提醒：待发送"
         : [notificationStatus isEqual:@"delivered"]
             ? @"主动提醒：已发送"
-            : @"主动提醒：监控中";
+            : @"主动提醒：未开启监控";
     NSMenuItem *notificationItem = [[NSMenuItem alloc] initWithTitle:notificationText
                                                              action:nil
                                                       keyEquivalent:@""];
@@ -460,7 +498,19 @@ static BOOL CARAcquireSingleInstanceLock(void) {
   NSMenuItem *quit = [[NSMenuItem alloc] initWithTitle:@"退出账号路由器" action:@selector(quitMenu) keyEquivalent:@"q"];
   quit.target = self;
   [menu addItem:quit];
-  self.statusItem.menu = menu;
+  self.statusMenu = menu;
+}
+
+- (void)statusItemClicked:(id)sender {
+  NSEvent *event = NSApp.currentEvent;
+  BOOL wantsMenu = event.type == NSEventTypeRightMouseDown ||
+      (event.modifierFlags & NSEventModifierFlagControl) != 0;
+  if (wantsMenu) {
+    [self rebuildMenu];
+    [self.statusItem popUpStatusItemMenu:self.statusMenu];
+    return;
+  }
+  [self refreshNow];
 }
 
 - (void)processPendingNotification {
@@ -599,8 +649,8 @@ didReceiveNotificationResponse:(UNNotificationResponse *)response
 
 - (void)refreshNow {
   __weak typeof(self) weakSelf = self;
-  [self runRouter:@[@"refresh", @"--json"] showFailure:YES completion:^(BOOL success) {
-    [weakSelf refreshLocalState];
+  [self runRouter:@[@"quota", @"refresh", @"--json"] showFailure:NO completion:^(BOOL success) {
+    [weakSelf rebuildMenu];
   }];
 }
 
@@ -627,7 +677,7 @@ didReceiveNotificationResponse:(UNNotificationResponse *)response
   __weak typeof(self) weakSelf = self;
   [self runRouter:@[@"login", accountId]
         showFailure:YES
-         completion:^(BOOL success) { [weakSelf refreshLocalState]; }];
+         completion:^(BOOL success) { if (success) [weakSelf refreshNow]; else [weakSelf rebuildMenu]; }];
 }
 
 - (void)bindCurrentAccount:(NSMenuItem *)sender {
@@ -657,7 +707,7 @@ didReceiveNotificationResponse:(UNNotificationResponse *)response
   __weak typeof(self) weakSelf = self;
   [self runRouter:@[@"switch", accountId, @"--quit-app", @"--reopen"]
         showFailure:YES
-         completion:^(BOOL success) { [weakSelf refreshLocalState]; }];
+         completion:^(BOOL success) { if (success) [weakSelf refreshNow]; else [weakSelf rebuildMenu]; }];
 }
 
 - (void)renewCompatibility {
@@ -692,7 +742,6 @@ didReceiveNotificationResponse:(UNNotificationResponse *)response
       showFailure:(BOOL)showFailure
        completion:(void (^)(BOOL success))completion {
   if (self.taskRunning) {
-    if ([arguments.firstObject isEqual:@"refresh"]) self.refreshPending = YES;
     return;
   }
   NSString *node = [self nodePath];
@@ -724,14 +773,11 @@ didReceiveNotificationResponse:(UNNotificationResponse *)response
     BOOL success = started && task.terminationStatus == 0;
     dispatch_async(dispatch_get_main_queue(), ^{
       self.taskRunning = NO;
-      BOOL shouldRefresh = self.refreshPending;
-      self.refreshPending = NO;
       if (!success && showFailure) {
         NSString *clean = [message stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
         [self showAlert:clean.length ? clean : @"操作未完成。"];
       }
       completion(success);
-      if (shouldRefresh && !self.taskRunning) [self refreshNow];
     });
   });
 }

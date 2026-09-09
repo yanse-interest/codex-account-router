@@ -30,6 +30,7 @@ export async function refreshRouterState(config, paths, { allowSwitch = false, e
   });
   const observedRoute = { ...route };
   let currentAccountId = desktopCurrent.accountId;
+  let currentAccountObservedAt = desktopCurrent.updatedAt;
   let preparedSwitchTarget = route.action === "prepare_switch" || route.action === "switch"
     ? route.targetAccountId
     : null;
@@ -63,6 +64,7 @@ export async function refreshRouterState(config, paths, { allowSwitch = false, e
         return switchDesktopAccount(lockedConfig, route.targetAccountId, { env });
       }, env);
       currentAccountId = result.accountId;
+      currentAccountObservedAt = (await readDesktopCurrent(env)).updatedAt;
       preparedSwitchTarget = null;
       route = {
         action: "stay",
@@ -94,7 +96,14 @@ export async function refreshRouterState(config, paths, { allowSwitch = false, e
   return writeState(paths, {
     accounts,
     route,
-    desktop: { currentAccountId, appRunning, preparedSwitchTarget },
+    desktop: {
+      currentAccountId,
+      currentAccountStatus: currentAccountId ? "mapped" : "unknown",
+      currentAccountSource: "desktop_mapping",
+      currentAccountObservedAt,
+      appRunning,
+      preparedSwitchTarget,
+    },
     compatibility,
     paused: latestConfig.paused,
     autoSwitchWhenSafe: latestConfig.desktop.autoSwitchWhenSafe,

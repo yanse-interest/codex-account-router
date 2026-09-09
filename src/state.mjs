@@ -18,6 +18,46 @@ function defaultEvents() {
   return { version: 1, events: [] };
 }
 
+function defaultQuotaDisplay() {
+  return {
+    status: "unavailable",
+    attemptedAt: null,
+    currentAccountStatus: "unknown",
+    currentAccountSlot: null,
+    currentAccountObservedAt: null,
+    accounts: [],
+    requestCount: null,
+    responseBodyBytes: null,
+    trafficScope: "response_body_only",
+    errorCode: null,
+  };
+}
+
+function observedAtMillis(desktop) {
+  const value = Date.parse(desktop?.currentAccountObservedAt ?? "");
+  return Number.isFinite(value) ? value : null;
+}
+
+function mergeDesktopIdentity(previous = {}, incoming = {}) {
+  const previousObservedAt = observedAtMillis(previous);
+  const incomingObservedAt = observedAtMillis(incoming);
+  const keepPrevious = previousObservedAt !== null && (
+    incomingObservedAt === null ||
+    previousObservedAt > incomingObservedAt ||
+    (previousObservedAt === incomingObservedAt &&
+      previous.currentAccountId !== incoming.currentAccountId)
+  );
+  const identity = keepPrevious ? previous : incoming;
+  return {
+    ...previous,
+    ...incoming,
+    currentAccountId: identity.currentAccountId ?? null,
+    currentAccountStatus: identity.currentAccountStatus ?? null,
+    currentAccountSource: identity.currentAccountSource ?? null,
+    currentAccountObservedAt: identity.currentAccountObservedAt ?? null,
+  };
+}
+
 function accountSlot(accounts, accountId) {
   const index = accounts.findIndex((account) => account.id === accountId);
   return index >= 0 ? `slot-${index + 1}` : null;
@@ -208,6 +248,7 @@ function buildSafeState(state, control, now) {
         ? "enabled_paused"
         : "enabled_ready",
     notification: publicNotification(control, state.accounts),
+    quotaDisplay: state.quotaDisplay ?? defaultQuotaDisplay(),
   };
 }
 
@@ -223,6 +264,7 @@ export async function readState(paths) {
     autoSwitchWhenSafe: false,
     automationStatus: "disabled",
     notification: publicNotification(defaultControl()),
+    quotaDisplay: defaultQuotaDisplay(),
   });
 }
 
@@ -233,6 +275,8 @@ export async function writeState(paths, state, {
   now = new Date().toISOString(),
 } = {}) {
   return withProcessLock(paths.stateLock, async () => {
+    const current = await readState(paths);
+    state.desktop = mergeDesktopIdentity(current.desktop, state.desktop);
     const control = await readJson(paths.routingControl, defaultControl());
     const events = await readJson(paths.routingEvents, defaultEvents());
     const currentConfig = await readJson(paths.config, null);
@@ -289,6 +333,63 @@ export async function syncCompatibilityState(paths, compatibility) {
     await writeJsonAtomic(paths.state, safeState);
     return safeState;
   }, { waitMs: 30_000 });
+}
+
+export async function syncQuotaDisplayState(paths, update) {
+  return withProcessLock(paths.stateLock, async () => {
+    const current = await readState(paths);
+    const previous = current.quotaDisplay ?? defaultQuotaDisplay();
+    const previousBySlot = new Map((previous.accounts ?? []).map((item) => [item.accountSlot, item]));
+    const accounts = (update.accounts ?? []).map((item) => item.status === "fresh"
+      ? item
+      : {
+          ...(previousBySlot.get(item.accountSlot) ?? { accountSlot: item.accountSlot, windows: [] }),
+          ...item,
+          status: "error",
+          attemptedAt: update.attemptedAt,
+        });
+    const quotaDisplay = { ...defaultQuotaDisplay(), ...update, accounts };
+    const desktopMapping = await readJson(paths.desktopCurrent, {
+      accountId: null,
+      updatedAt: null,
+    });
+    let desktop = current.desktop;
+    if (
+      typeof desktopMapping.accountId === "string" &&
+      Number.isFinite(Date.parse(desktopMapping.updatedAt ?? ""))
+    ) {
+      desktop = mergeDesktopIdentity(current.desktop, {
+        ...current.desktop,
+        currentAccountId: desktopMapping.accountId,
+        currentAccountStatus: "mapped",
+        currentAccountSource: "desktop_mapping",
+        currentAccountObservedAt: desktopMapping.updatedAt,
+      });
+    }
+    const confirmedSlotExists = accounts.some(
+      (item) => item.accountSlot === update.currentAccountSlot,
+    );
+    if (Number.isFinite(Date.parse(update.currentAccountObservedAt ?? ""))) {
+      const identityConfirmed = update.currentAccountStatus === "confirmed" &&
+        typeof update.currentAccountSlot === "string" &&
+        confirmedSlotExists;
+      desktop = mergeDesktopIdentity(desktop, {
+        ...desktop,
+        currentAccountId: identityConfirmed ? update.currentAccountSlot : null,
+        currentAccountStatus: identityConfirmed ? "confirmed" : update.currentAccountStatus,
+        currentAccountSource: "ambient_identity",
+        currentAccountObservedAt: update.currentAccountObservedAt,
+      });
+    }
+    const safeState = {
+      ...current,
+      updatedAt: update.attemptedAt,
+      desktop,
+      quotaDisplay,
+    };
+    await writeJsonAtomic(paths.state, safeState);
+    return quotaDisplay;
+  }, { waitMs: 5_000 });
 }
 
 async function updateNotificationReceipt(paths, id, type) {

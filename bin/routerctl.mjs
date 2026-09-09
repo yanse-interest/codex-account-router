@@ -29,6 +29,7 @@ import {
   verifyCompatibilitySmokeEvidence,
 } from "../src/desktop.mjs";
 import { assertSecureRegularFile, readJson, safeErrorCode } from "../src/io.mjs";
+import { refreshLightweightQuota } from "../src/lightweight-quota.mjs";
 import { runtimePaths } from "../src/paths.mjs";
 import {
   markNotificationAction,
@@ -189,6 +190,7 @@ routerctl doctor [--json]
 routerctl status [--json]
 routerctl events [--json]
 routerctl refresh [--json]
+routerctl quota refresh [--json]
 routerctl daemon
 routerctl login ACCOUNT
 routerctl adopt ACCOUNT [--replace] [--quit-app] [--reopen]
@@ -230,7 +232,7 @@ async function main() {
   }
 
   const { config, paths } = await loadRuntime();
-  if (!["daemon", "events", "notification", "status"].includes(command)) {
+  if (!["daemon", "events", "notification", "status", "quota"].includes(command)) {
     await withUserOperationLock(async () => {
       const { config: currentConfig } = await loadRuntime();
       await recoverDesktopTransaction(currentConfig);
@@ -252,6 +254,10 @@ async function main() {
   if (command === "refresh") {
     const state = await refreshRouterState(config, paths, { allowSwitch: false });
     print(json ? state : formatState(state), json);
+    return;
+  }
+  if (command === "quota" && args[1] === "refresh") {
+    print(await refreshLightweightQuota(config, paths), json);
     return;
   }
   if (command === "daemon") {
